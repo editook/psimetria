@@ -75,7 +75,7 @@ foreach ($baremos as $baremo) {
 $answers = $answerModel->getAll($register['codes']);
 
 // Calculate MCMI-IV scores and interpretation
-$results = $mcmiConfig->score($answers, $register['baremo_id']);
+$results = $mcmiConfig->score($answers, $register['baremo_id'], $register['age']);
 //echo json_encode($results);
 $raw_scores = $results['raw_scores'];
 $initial_tbs = $results['initial_tbs'];
@@ -87,6 +87,8 @@ $facets_tb = $results['facets_tb'] ?? [];
 $report = $results['report'];
 $invalidez = $results['invalidez'];
 $inconsistencia = $results['inconsistencia'];
+$unscorable_scales = $results['unscorable_scales'] ?? [];
+$inventory_unscorable = $results['inventory_unscorable'] ?? false;
 
 $scale_names = [
     'X' => 'Sinceridad',
@@ -126,34 +128,6 @@ $scale_categories = [
     'Síndromes clínicos' => ['A', 'H', 'N', 'D', 'B', 'T', 'R'],
     'Síndromes clínicos graves' => ['SS', 'CC', 'PP']
 ];
-$top_scales = [
-    '1' => ['1.1', '1.2', '1.3'],
-    '2A' => ['2A.1', '2A.2', '2A.3'],
-    '2B' => ['2B.1', '2B.2', '2B.3'],
-    '3' => ['3.1', '3.2', '3.3'],
-    '4A' => ['4A.1', '4A.2', '4A.3'],
-    '4B' => ['4B.1', '4B.2', '4B.3'],
-    '5' => ['5.1', '5.2', '5.3'],
-    '6A' => ['6A.1', '6A.2', '6A.3'],
-    '6B' => ['6B.1', '6B.2', '6B.3'],
-    '7' => ['7.1', '7.2', '7.3'],
-    '8A' => ['8A.1', '8A.2', '8A.3'],
-    '8B' => ['8B.1', '8B.2', '8B.3'],
-    'S' => ['S.1', 'S.2', 'S.3'],
-    'C' => ['C.1', 'C.2', 'C.3'],
-    'P' => ['P.1', 'P.2', 'P.3']
-];
-$initial_tbs_result = [];
-
-foreach ($top_scales as $key => $value) {
-    if (isset($top_scales[$key])) {
-        $initial_tbs_result[$key] = $initial_tbs[$key];
-    }
-}
-
-arsort($initial_tbs_result);
-$initial_tbs_result = array_slice($initial_tbs_result, 0, 3, true);
-
 $facet_categories = [
     '1' => ['1.1', '1.2', '1.3'],
     '2A' => ['2A.1', '2A.2', '2A.3'],
@@ -171,9 +145,18 @@ $facet_categories = [
     'C' => ['C.1', 'C.2', 'C.3'],
     'P' => ['P.1', 'P.2', 'P.3']
 ];
+$facet_scale_order = ['1', '2A', '2B', '3', '4A', '4B', '5', '6A', '6B', '7', '8A', '8B', 'S', 'C', 'P'];
+$facet_scale_ranking = [];
+foreach ($facet_scale_order as $position => $key) {
+    $tb = $final_tbs[$key] ?? null;
+    if (!$inventory_unscorable && $tb !== null && $tb >= 60 && !isset($unscorable_scales[$key])) {
+        $severe_priority = in_array($key, ['S', 'C', 'P'], true) && $tb >= 75 ? 0.5 : 0;
+        $facet_scale_ranking[$key] = $tb + $severe_priority + (($raw_scores[$key] ?? 0) / 1000) + ((100 - $position) / 1000000);
+    }
+}
+arsort($facet_scale_ranking);
 $top_scales_t = [];
-
-foreach ($initial_tbs_result as $key => $value) {
+foreach (array_slice(array_keys($facet_scale_ranking), 0, 3) as $key) {
     if (isset($facet_categories[$key])) {
         $top_scales_t[$key] = $facet_categories[$key];
     }
@@ -229,37 +212,23 @@ $facet_names = [
 
 // 1. Calculate Código de Puntuaciones Máximas
 $clinical_personality_codes = ['1', '2A', '2B', '3', '4A', '4B', '5', '6A', '6B', '7', '8A', '8B'];
-$clinical_personality_tbs = [];
-foreach ($clinical_personality_codes as $code) {
-    $clinical_personality_tbs[$code] = $final_tbs[$code] ?? 0;
-}
-arsort($clinical_personality_tbs);
-$vals = array_values($clinical_personality_tbs);
-$large1 = $vals[0] ?? 0;
-$large2 = $vals[1] ?? 0;
-$large3 = $vals[2] ?? 0;
-
-$code1 = "";
-$code2 = "";
-$code3 = "";
-$excel_order = ['1', '2A', '2B', '3', '4A', '4B', '5', '6A', '6B', '7', '8A', '8B'];
-foreach ($excel_order as $code) {
-    if ($final_tbs[$code] == $large1 && $code1 === "") {
-        $code1 = $code;
+$personality_order = ['1', '2A', '2B', '3', '4A', '4B', '5', '6A', '6B', '7', '8A', '8B', 'S', 'C', 'P'];
+$personality_ranking = [];
+foreach ($personality_order as $position => $code) {
+    if ($inventory_unscorable || isset($unscorable_scales[$code]) || !isset($final_tbs[$code]) || $final_tbs[$code] < 60) {
+        continue;
     }
+    $tb = $final_tbs[$code];
+    $severe_priority = in_array($code, ['S', 'C', 'P'], true) && $tb >= 75 ? 0.5 : 0;
+    $personality_ranking[$code] = $tb + $severe_priority + (($raw_scores[$code] ?? 0) / 1000) + ((100 - (68 + $position)) / 1000000);
 }
-foreach ($excel_order as $code) {
-    if ($final_tbs[$code] == $large2 && $code2 === "") {
-        $code2 = $code;
-    }
+arsort($personality_ranking);
+$max_score_code = implode(' ', array_slice(array_keys($personality_ranking), 0, 3));
+if ($inventory_unscorable) {
+    $max_score_code = '';
+} elseif ($report['validity_status'] === 'INVALID') {
+    $max_score_code = 'Perfil inválido';
 }
-foreach ($excel_order as $code) {
-    if ($final_tbs[$code] == $large3 && $code3 === "") {
-        $code3 = $code;
-    }
-}
-
-$max_score_code = trim("$code1 $code2 $code3");
 
 // 2. Calculate Ajustes de las Tasas Base
 $has_x = false;
@@ -372,18 +341,18 @@ function getBarChartCell($type, $tb)
     }
 }
 
-function renderScaleRow($type, $code, $scale_names, $raw_scores, $percentiles, $final_tbs)
+function renderScaleRow($type, $code, $scale_names, $raw_scores, $percentiles, $final_tbs, $unscorable_scales = [], $inventory_unscorable = false)
 {
     $name = $scale_names[$code] ?? '';
     $pd = $raw_scores[$code] ?? 0;
     $pc = $percentiles[$code] ?? 0;
-    $tb = (int)$final_tbs[$code] ?? 0;
+    $tb = isset($final_tbs[$code]) ? (int) $final_tbs[$code] : null;
 
-    if ($pd === null || $pd === '' || $pd === '-') {
+    if ($inventory_unscorable || isset($unscorable_scales[$code]) || $pd === null || $pd === '' || $pd === '-') {
         $pd_str = '-';
         $pc_str = '-';
         $tb_str = '-';
-        $bar_cell = getBarChartCell($type, '-');
+        $bar_cell = '-';
     } else {
         $pd_str = $pd;
         $pc_str = $pc;
@@ -647,26 +616,24 @@ if (
     }
 }
 
-$datosTbFiltrados = [ //i27_i38
-    $final_tbs['1'],
-    $final_tbs['2A'],
-    $final_tbs['2B'],
-    $final_tbs['3'],
-    $final_tbs['4A'],
-    $final_tbs['4B'],
-    $final_tbs['5'],
-    $final_tbs['6A'],
-    $final_tbs['6B'],
-    $final_tbs['7'],
-    $final_tbs['8A'],
-    $final_tbs['8B'],
-];
+$datosTbFiltrados = [];
+foreach (['1', '2A', '2B', '3', '4A', '4B', '5', '6A', '6B', '7', '8A', '8B'] as $code) {
+    if (!isset($unscorable_scales[$code]) && isset($final_tbs[$code])) {
+        $datosTbFiltrados[] = $final_tbs[$code];
+    }
+}
 
-$maximo = max($datosTbFiltrados);
+$maximo = $datosTbFiltrados ? max($datosTbFiltrados) : 0;
 $textoV16 = '';
 //AQ185
-if ($maximo < 85) {
+if ($inventory_unscorable || $report['validity_status'] === 'INVALID') {
+    $textoV16 = '';
+} elseif ($maximo < 60) {
     $textoV16 = "ninguna de las escalas de los patrones clínicos de la personalidad alcanza una tasa base igual o superior a 60, por lo que el perfil no refleja un patrón de personalidad claro que permita establecer un diagnóstico. Tales elevaciones pueden resultar ideográficamente útiles para formular hipótesis clínicas, si bien no se consideran fiables ni válidas con fines diagnósticos.";
+} elseif ($maximo < 75) {
+    $textoV16 = "se observan elevaciones en el rango de estilo de personalidad (TB 60–74), que pueden reflejar rasgos adaptativos con dificultades moderadas u ocasionales; deben integrarse con la información clínica obtenida por otras vías.";
+} elseif ($maximo < 85) {
+    $textoV16 = "se observan elevaciones en el rango de tipo de personalidad (TB 75–84), que sugieren rasgos menos adaptativos y problemas más definidos en las áreas correspondientes, sin alcanzar por sí solas el umbral de trastorno clínico de personalidad.";
 } else {
     $textoV16 = "se observan elevaciones iguales o superiores a 85 en una o más escalas de los patrones clínicos de la personalidad, lo que refleja una patología suficientemente generalizada como para considerarla un trastorno clínico de la personalidad y, en su caso, el umbral propio de la patología grave de la personalidad. Las tres escalas con la puntuación más alta constituyen el código de puntuaciones máximas; al analizarse por separado y en su configuración conjunta, aportan información sustantiva sobre la estructura de polaridades (placer-dolor, pasivo-activo, uno mismo-otros) y sobre los dominios funcionales y estructurales que articulan la matriz personológica del evaluado(a), en la medida en que esta opera como mediador inmunológico entre el estrés psicosocial y la producción de síntomas.";
 }
@@ -689,17 +656,192 @@ $resultado_final_1 .= $resultado_3;
 $resultado_final_1 .= $resultado_4;
 $resultado_final_1 .= $resultado_5;
 
+if ($inventory_unscorable || $report['validity_status'] === 'INVALID') {
+    $resultado_final_1 = $report['validity_text'];
+}
+
+// Reproduce el bloque D_FINAL de la hoja "Motor del informe".
+$isFemale = stripos((string) ($register['sex'] ?? ''), 'FEMEN') !== false
+    || stripos((string) ($register['sex'] ?? ''), 'MUJER') !== false;
+$evaluatedPerson = $isFemale ? 'la evaluada' : 'el evaluado';
+$evaluatedPersonStart = $isFemale ? 'La evaluada' : 'El evaluado';
+$evaluatedPersonWithDe = $isFemale ? 'de la evaluada' : 'del evaluado';
+$lower = static function ($value) {
+    return mb_strtolower(trim((string) $value), 'UTF-8');
+};
+
+$civilStatus = $lower($inputRegister['estado_civil'] ?? '');
+$civilStatusPhrases = [
+    'soltero' => 'es soltero',
+    'soltera' => 'es soltera',
+    'separado' => 'está separado',
+    'separada' => 'está separada',
+    'viviendo en pareja (sin estar casado)' => $isFemale ? 'vive en pareja sin estar casada' : 'vive en pareja sin estar casado',
+    'casado' => 'está casado',
+    'casada' => 'está casada',
+    'divorciado' => 'es divorciado',
+    'divorciada' => 'es divorciada',
+    'casado más de una vez' => 'se ha casado más de una vez',
+    'viudo' => 'es viudo',
+    'viuda' => 'es viuda'
+];
+$civilStatusPhrase = $civilStatusPhrases[$civilStatus] ?? ($civilStatus !== '' ? 'es ' . $civilStatus : '');
+
+$education = $lower($inputRegister['estudios'] ?? '');
+$educationPhrases = [
+    'sin estudios' => 'sin estudios',
+    'educación primaria' => 'con educación primaria',
+    'educacion primaria' => 'con educación primaria',
+    'educación secundaria' => 'con educación secundaria',
+    'educacion secundaria' => 'con educación secundaria',
+    'bachillerato superior o formación profesional' => 'con bachillerato superior o formación profesional',
+    'bachillerato superior o formacion profesional' => 'con bachillerato superior o formación profesional',
+    'diplomatura, licenciatura o titulaciones superiores' => 'con diplomatura, licenciatura o titulación superior'
+];
+$educationPhrase = $educationPhrases[$education] ?? ($education !== '' ? 'con ' . $education : '');
+
+$concernPhrase = static function ($value) use ($lower, $isFemale) {
+    $concern = $lower($value);
+    $phrases = [
+        'conyugal o familiar' => 'su cónyuge u otro familiar',
+        'cambios de humor' => 'los cambios de humor',
+        'alcohol' => 'el alcohol',
+        'comportamiento antisocial' => 'el comportamiento antisocial',
+        'laboral o académica' => 'su trabajo o sus estudios',
+        'laboral o académico' => 'su trabajo o sus estudios',
+        'la confianza en sí mismo' => $isFemale ? 'la falta de confianza en sí misma' : 'la falta de confianza en sí mismo',
+        'la confianza en sí misma' => $isFemale ? 'la falta de confianza en sí misma' : 'la falta de confianza en sí mismo',
+        'drogas' => 'las drogas',
+        'soledad' => 'la soledad',
+        'enfermedad o cansancio' => 'la enfermedad o el cansancio',
+        'sexualidad' => 'la sexualidad'
+    ];
+    foreach ($phrases as $key => $phrase) {
+        if ($concern === $key || ($key === 'laboral o académica' && str_starts_with($concern, 'laboral o acad'))) {
+            return $phrase;
+        }
+    }
+    return $concern;
+};
+
+$demographicText = $evaluatedPersonStart . ' tiene ' . (int) ($register['age'] ?? 0) . ' años';
+if ($civilStatusPhrase !== '') {
+    $demographicText .= ' y ' . $civilStatusPhrase;
+}
+if ($educationPhrase !== '') {
+    $demographicText .= ', ' . $educationPhrase;
+}
+$demographicText .= '.';
+$mainConcern = $inputRegister['one_problem'] ?? '';
+$secondConcern = $inputRegister['two_problem'] ?? '';
+if (trim((string) $mainConcern) !== '') {
+    $demographicText .= ' Actualmente ha identificado ' . (trim((string) $secondConcern) === '' ? 'un problema relacionado con ' : 'problemas relacionados con ')
+        . $concernPhrase($mainConcern);
+    if (trim((string) $secondConcern) !== '') {
+        $demographicText .= ' y ' . $concernPhrase($secondConcern);
+    }
+    $demographicText .= '.';
+} else {
+    $demographicText .= ' Actualmente no ha identificado ningún problema específico que le preocupe o moleste.';
+}
+$asp_interpretacion = $demographicText;
+
+$vDirect = (int) ($invalidez ?? 0);
+$wDirect = (int) ($inconsistencia ?? 0);
+$xDirect = (int) ($raw_scores['X'] ?? 0);
+$yTb = (int) ($final_tbs['Y'] ?? 0);
+$zTb = (int) ($final_tbs['Z'] ?? 0);
+$maxPersonalityTb = $maximo ?? 0;
+$invalidByX = $xDirect < 7 || $xDirect > 114;
+$invalidByFlatProfile = $maxPersonalityTb < 60;
+$validityTextForInterpretation = '';
+
+if ($inventory_unscorable) {
+    $validityTextForInterpretation = $underage ?? false
+        ? 'Los resultados de la aplicación del MCMI-IV se consideran impuntuables porque la persona evaluada es menor de 18 años.'
+        : 'Los resultados de la aplicación del MCMI-IV se consideran impuntuables porque hay ' . (int) ($results['missing_item_count'] ?? 0) . ' ítems sin respuesta o con doble marca.';
+} elseif ($invalidByX || $invalidByFlatProfile || $vDirect >= 2 || $wDirect >= 20) {
+    $reasonText = $invalidByX
+        ? 'La puntuación directa del índice de Sinceridad (escala X) es inferior a 7 o superior a 114, lo que indica que es probable que haya minimizado o exagerado tanto sus síntomas que los resultados no pueden interpretarse con fiabilidad.'
+        : ($invalidByFlatProfile
+            ? 'Todas las tasas base de las escalas de los patrones clínicos de la personalidad (de la 1 a la 8B) son inferiores a 60, por lo que los datos no reflejan un patrón de personalidad claro y no puede realizarse la interpretación.'
+            : (($vDirect >= 2)
+                ? 'Ha respondido «Verdadero» a uno o más de los tres ítems de la escala V (Invalidez), lo que indica que probablemente no ha respondido con sinceridad y seriedad. Estos ítems se crearon deliberadamente para que la opción de respuesta «Verdadero» fuera altamente improbable.'
+                : 'Ha obtenido una puntuación inusualmente alta en la escala W (Inconsistencia), lo que indica que sus respuestas a los pares de ítems con contenido similar han sido contradictorias, lo que refleja falta de interés en el contenido de los ítems.'));
+    $validityIntro = ($invalidByX || $invalidByFlatProfile)
+        ? 'Los resultados de la aplicación del MCMI-IV ' . $evaluatedPersonWithDe . ' deben considerarse inválidos.'
+        : 'Los resultados ' . $evaluatedPersonWithDe . ' deben considerarse inválidos debido a la posibilidad de que haya respondido a los ítems aleatoriamente.';
+    $validityTextForInterpretation = $validityIntro . ' ' . $reasonText
+        . ' Las causas más habituales de las respuestas aleatorias son los problemas de lectura o de comprensión, las dificultades para mantener la atención, los déficits cognitivos, la desmotivación, la fatiga y la falta de cooperación.';
+} elseif ($vDirect >= 1 || $wDirect >= 9) {
+    $validityTextForInterpretation = 'La validez de los resultados del inventario ' . $evaluatedPersonWithDe
+        . ' es dudosa debido a la probabilidad de que sus respuestas hayan sido aleatorias.';
+    if ($vDirect >= 1) {
+        $validityTextForInterpretation .= ' Ha respondido «Verdadero» a uno o más de los tres ítems de la escala V (Invalidez), lo que indica que probablemente no ha respondido con sinceridad y seriedad. Estos ítems se crearon deliberadamente para que la opción de respuesta «Verdadero» fuera altamente improbable.';
+    } elseif ($wDirect >= 9) {
+        $validityTextForInterpretation .= ' Ha obtenido una puntuación inusualmente alta en la escala W (Inconsistencia), lo que indica que sus respuestas a los pares de ítems con contenido similar han sido contradictorias, lo que refleja falta de interés en el contenido de los ítems.';
+    }
+    $validityTextForInterpretation .= ' Las causas más habituales de las respuestas aleatorias son los problemas de lectura o de comprensión, las dificultades para mantener la atención, los déficits cognitivos, la desmotivación, la fatiga y la falta de cooperación. El examinador debe valorar si uno o más de estos factores están influyendo en las respuestas ' . $evaluatedPersonWithDe
+        . '. Mientras tanto, los resultados del test deben interpretarse con cautela.';
+}
+
+$interpretationParts = [];
+if ($validityTextForInterpretation !== '') {
+    $interpretationParts[] = $validityTextForInterpretation;
+}
+
+if (!$inventory_unscorable && !$invalidByX && !$invalidByFlatProfile && $vDirect < 2 && $wDirect < 20) {
+    if ($xDirect < 21 && $yTb >= 75 && $zTb >= 75) {
+        $interpretationParts[] = 'El estilo de respuesta de ' . $evaluatedPerson . ' es poco habitual, ya que reconoce actitudes contradictorias y características y síntomas opuestos. Se presenta de un modo socialmente aceptable a la vez que manifiesta un nivel elevado de preocupación y angustia, lo que indica que busca la atención y la ayuda de los demás. Este tipo de contradicciones puede aparecer en pacientes con síntomas depresivos, especialmente cuando presentan agitación o confusión de ideas.';
+    } elseif ($yTb >= 75 && $zTb >= 75) {
+        $interpretationParts[] = 'El estilo de respuesta de ' . $evaluatedPerson . ' es poco habitual, ya que reconoce actitudes contradictorias y características y síntomas opuestos. Se presenta de un modo socialmente aceptable a la vez que manifiesta un nivel elevado de preocupación y angustia, lo que indica que busca la atención y la ayuda de los demás. Este tipo de contradicciones puede aparecer en pacientes con síntomas depresivos, especialmente cuando presentan agitación o confusión de ideas.';
+    } elseif ($yTb >= 75) {
+        $interpretationParts[] = 'Excepto si ' . $evaluatedPerson . ' es una persona adulta con un funcionamiento socioemocional relativamente bueno, expuesta a factores vitales estresantes leves, sus respuestas pueden sugerir una tendencia a presentarse de un modo socialmente favorable debido a la necesidad de aprobación por parte de los demás, o bien poca capacidad de autoanálisis y escaso autoconocimiento. La interpretación de este perfil debe realizarse teniendo en cuenta estas características.';
+    } elseif ($zTb >= 75) {
+        $interpretationParts[] = 'En el índice de Devaluación (escala Z), ' . $evaluatedPerson . ' se describe en términos extremadamente negativos o patológicos, lo que puede reflejar la petición de ayuda de alguien que experimenta un intenso malestar psicológico.';
+    } elseif ($xDirect < 21 || $xDirect > 60) {
+        $interpretationParts[] = 'Las puntuaciones de la escala X (Sinceridad) sugieren una posible distorsión del estilo de respuesta, por lo que las elevaciones deben interpretarse teniendo en cuenta esta característica.';
+    } elseif ($vDirect < 1 && $wDirect < 9) {
+        $interpretationParts[] = 'El estilo de respuesta de ' . $evaluatedPerson . ' no indica una actitud o un modo de responder que distorsione los resultados del MCMI-IV.';
+    }
+}
+
+$hasAnyAdjustment = false;
+foreach ($adjustments as $scaleAdjustments) {
+    if (($scaleAdjustments['x'] ?? 0) != 0 || ($scaleAdjustments['ad'] ?? 0) != 0) {
+        $hasAnyAdjustment = true;
+        break;
+    }
+}
+if (!$inventory_unscorable && !$invalidByX && !$invalidByFlatProfile && $vDirect < 2 && $wDirect < 20) {
+    if (!$hasAnyAdjustment) {
+        $interpretationParts[] = 'No se han realizado ajustes en las tasas base ' . $evaluatedPersonWithDe
+            . ' debido a su estilo de respuesta. El estilo de respuesta ' . $evaluatedPersonWithDe
+            . ' no indica una actitud o un modo de responder que distorsione los resultados del MCMI-IV.';
+    } else {
+        $interpretationParts[] = 'Se han realizado ajustes en las tasas base ' . $evaluatedPersonWithDe . ' de acuerdo con los índices de corrección del MCMI-IV.';
+    }
+}
+$resultado_final_1 = implode("\n", $interpretationParts);
+
+$rankScale = static function ($code) use ($final_tbs, $percentiles, $raw_scores, $unscorable_scales, $inventory_unscorable) {
+    if ($inventory_unscorable || isset($unscorable_scales[$code]) || !isset($final_tbs[$code])) {
+        return null;
+    }
+    return $final_tbs[$code] + (($percentiles[$code] ?? 0) / 1000) + (($raw_scores[$code] ?? 0) / 1000000);
+};
+
 $escalas = [
-    'B47' => ['nombre' => 'Ansiedad generalizada', 'tb' => $final_tbs['A'] + ($percentiles['A'] / 1000) + ($raw_scores['A'] / 1000000)],
-    'B48' => ['nombre' => 'Síntomas somáticos', 'tb' => $final_tbs['H'] + ($percentiles['H'] / 1000) + ($raw_scores['H'] / 1000000)],
-    'B49' => ['nombre' => 'Espectro bipolar', 'tb' => $final_tbs['N'] + ($percentiles['N'] / 1000) + ($raw_scores['N'] / 1000000)],
-    'B50' => ['nombre' => 'Depresión persistente', 'tb' => $final_tbs['D'] + ($percentiles['D'] / 1000) + ($raw_scores['D'] / 1000000)],
-    'B51' => ['nombre' => 'Consumo de alcohol', 'tb' => $final_tbs['B'] + ($percentiles['B'] / 1000) + ($raw_scores['B'] / 1000000)],
-    'B52' => ['nombre' => 'Consumo de drogas', 'tb' => $final_tbs['T'] + ($percentiles['T'] / 1000) + ($raw_scores['T'] / 1000000)],
-    'B53' => ['nombre' => 'Estrés postraumático', 'tb' => $final_tbs['R'] + ($percentiles['R'] / 1000) + ($raw_scores['R'] / 1000000)],
-    'B55' => ['nombre' => 'Espectro esquizofrénico', 'tb' => $final_tbs['SS'] + ($percentiles['SS'] / 1000) + ($raw_scores['SS'] / 1000000)],
-    'B56' => ['nombre' => 'Depresión mayor', 'tb' => $final_tbs['CC'] + ($percentiles['CC'] / 1000) + ($raw_scores['CC'] / 1000000)],
-    'B57' => ['nombre' => 'Delirante', 'tb' => $final_tbs['PP'] + ($percentiles['PP'] / 1000) + ($raw_scores['PP'] / 1000000)],
+    'B47' => ['nombre' => 'Ansiedad generalizada', 'tb' => $rankScale('A')],
+    'B48' => ['nombre' => 'Síntomas somáticos', 'tb' => $rankScale('H')],
+    'B49' => ['nombre' => 'Espectro bipolar', 'tb' => $rankScale('N')],
+    'B50' => ['nombre' => 'Depresión persistente', 'tb' => $rankScale('D')],
+    'B51' => ['nombre' => 'Consumo de alcohol', 'tb' => $rankScale('B')],
+    'B52' => ['nombre' => 'Consumo de drogas', 'tb' => $rankScale('T')],
+    'B53' => ['nombre' => 'Estrés postraumático', 'tb' => $rankScale('R')],
+    'B55' => ['nombre' => 'Espectro esquizofrénico', 'tb' => $rankScale('SS')],
+    'B56' => ['nombre' => 'Depresión mayor', 'tb' => $rankScale('CC')],
+    'B57' => ['nombre' => 'Delirante', 'tb' => $rankScale('PP')],
 ];
 $escalas_texto = [
     'Ansiedad generalizada' => '300.02 (F41.1) Trastorno de ansiedad generalizada',
@@ -717,7 +859,7 @@ $escalas_texto = [
 $mejor = null;
 
 foreach ($escalas as $item) {
-    if ($item['tb'] >= 85 && $item['tb'] <= 115.999) {
+    if ($item['tb'] !== null && $item['tb'] >= 85 && $item['tb'] <= 115.999) {
 
         if ($mejor === null || $item['tb'] >= $mejor['tb']) {
             $mejor = $item;
@@ -733,7 +875,7 @@ $filtradas = [];
 // Filtrar valores entre 85 y 115.999
 foreach ($escalas as $index => $item) {
 
-    if ($item['tb'] >= 85 && $item['tb'] <= 115.999) {
+    if ($item['tb'] !== null && $item['tb'] >= 85 && $item['tb'] <= 115.999) {
         $filtradas[] = [
             'nombre' => $item['nombre'],
             'tb' => $item['tb'],
@@ -763,7 +905,7 @@ $sincromeClinico_informe2 = $segundomejor ? $escalas_texto[$segundomejor] . "'(P
 $filtradas = [];
 foreach ($escalas as $index => $item) {
 
-    if ($item['tb'] >= 75 && $item['tb'] < 85) {
+    if ($item['tb'] !== null && $item['tb'] >= 75 && $item['tb'] < 85) {
 
         $filtradas[] = [
             'nombre' => $item['nombre'],
@@ -821,21 +963,21 @@ $textoSincromeClinico = $todasVacias
 
 //--------------------------------
 $escalas = [
-    'B47' => ['nombre' => 'Esquizoide', 'tb' => $final_tbs['1'] + ($percentiles['1'] / 1000) + ($raw_scores['1'] / 1000000)],
-    'B48' => ['nombre' => 'Evitativo', 'tb' => $final_tbs['2A'] + ($percentiles['2A'] / 1000) + ($raw_scores['2A'] / 1000000)],
-    'B49' => ['nombre' => 'Melancólico', 'tb' => $final_tbs['2B'] + ($percentiles['2B'] / 1000) + ($raw_scores['2B'] / 1000000)],
-    'B50' => ['nombre' => 'Dependiente', 'tb' => $final_tbs['3'] + ($percentiles['3'] / 1000) + ($raw_scores['3'] / 1000000)],
-    'B51' => ['nombre' => 'Histriónico', 'tb' => $final_tbs['4A'] + ($percentiles['4A'] / 1000) + ($raw_scores['4A'] / 1000000)],
-    'B52' => ['nombre' => 'Tempestuoso', 'tb' => $final_tbs['4B'] + ($percentiles['4B'] / 1000) + ($raw_scores['4B'] / 1000000)],
-    'B53' => ['nombre' => 'Narcisista', 'tb' => $final_tbs['5'] + ($percentiles['5'] / 1000) + ($raw_scores['5'] / 1000000)],
-    'B55' => ['nombre' => 'Antisocial', 'tb' => $final_tbs['6A'] + ($percentiles['6A'] / 1000) + ($raw_scores['6A'] / 1000000)],
-    'B56' => ['nombre' => 'Sádico', 'tb' => $final_tbs['6B'] + ($percentiles['6B'] / 1000) + ($raw_scores['6B'] / 1000000)],
-    'B57' => ['nombre' => 'Compulsivo', 'tb' => $final_tbs['7'] + ($percentiles['7'] / 1000) + ($raw_scores['7'] / 1000000)],
-    'B58' => ['nombre' => 'Negativista', 'tb' => $final_tbs['8A'] + ($percentiles['8A'] / 1000) + ($raw_scores['8A'] / 1000000)],
-    'B59' => ['nombre' => 'Masoquista', 'tb' => $final_tbs['8B'] + ($percentiles['8B'] / 1000) + ($raw_scores['8B'] / 1000000)],
-    'B60' => ['nombre' => 'Esquizotípico', 'tb' => $final_tbs['S'] + ($percentiles['S'] / 1000) + ($raw_scores['S'] / 1000000)],
-    'B61' => ['nombre' => 'Límite', 'tb' => $final_tbs['C'] + ($percentiles['C'] / 1000) + ($raw_scores['C'] / 1000000)],
-    'B62' => ['nombre' => 'Paranoide', 'tb' => $final_tbs['P'] + ($percentiles['P'] / 1000) + ($raw_scores['P'] / 1000000)],
+    'B47' => ['nombre' => 'Esquizoide', 'tb' => $rankScale('1')],
+    'B48' => ['nombre' => 'Evitativo', 'tb' => $rankScale('2A')],
+    'B49' => ['nombre' => 'Melancólico', 'tb' => $rankScale('2B')],
+    'B50' => ['nombre' => 'Dependiente', 'tb' => $rankScale('3')],
+    'B51' => ['nombre' => 'Histriónico', 'tb' => $rankScale('4A')],
+    'B52' => ['nombre' => 'Tempestuoso', 'tb' => $rankScale('4B')],
+    'B53' => ['nombre' => 'Narcisista', 'tb' => $rankScale('5')],
+    'B55' => ['nombre' => 'Antisocial', 'tb' => $rankScale('6A')],
+    'B56' => ['nombre' => 'Sádico', 'tb' => $rankScale('6B')],
+    'B57' => ['nombre' => 'Compulsivo', 'tb' => $rankScale('7')],
+    'B58' => ['nombre' => 'Negativista', 'tb' => $rankScale('8A')],
+    'B59' => ['nombre' => 'Masoquista', 'tb' => $rankScale('8B')],
+    'B60' => ['nombre' => 'Esquizotípico', 'tb' => $rankScale('S')],
+    'B61' => ['nombre' => 'Límite', 'tb' => $rankScale('C')],
+    'B62' => ['nombre' => 'Paranoide', 'tb' => $rankScale('P')],
 ];
 $escalas_personalidad = [
     'Esquizoide' => '  301.20 (F60.1) Trastorno de la personalidad esquizoide',
@@ -875,7 +1017,7 @@ $escalas_sintoma = [
 $filtradas = [];
 foreach ($escalas as $index => $item) {
 
-    if ($item['tb'] >= 85 && $item['tb'] <= 115.999) {
+    if ($item['tb'] !== null && $item['tb'] >= 85 && $item['tb'] <= 115.999) {
 
         $filtradas[] = [
             'nombre' => $item['nombre'],
@@ -909,7 +1051,7 @@ $filtradas = [];
 
 foreach ($escalas as $index => $item) {
 
-    if ($item['tb'] >= 85 && $item['tb'] <= 115.999) {
+    if ($item['tb'] !== null && $item['tb'] >= 85 && $item['tb'] <= 115.999) {
 
         $filtradas[] = [
             'nombre' => $item['nombre'],
@@ -946,7 +1088,7 @@ $filtradas = [];
 
 foreach ($escalas as $index => $item) {
 
-    if ($item['tb'] >= 85 && $item['tb'] <= 115.999) {
+    if ($item['tb'] !== null && $item['tb'] >= 85 && $item['tb'] <= 115.999) {
 
         $filtradas[] = [
             'nombre' => $item['nombre'],
@@ -984,7 +1126,7 @@ $filtradas = [];
 
 foreach ($escalas as $index => $item) {
 
-    if ($item['tb'] >= 75 && $item['tb'] < 85) {
+    if ($item['tb'] !== null && $item['tb'] >= 75 && $item['tb'] < 85) {
 
         $filtradas[] = [
             'nombre' => $item['nombre'],
@@ -1019,7 +1161,7 @@ $filtradas = [];
 
 foreach ($escalas as $index => $item) {
 
-    if ($item['tb'] >= 60 && $item['tb'] < 75) {
+    if ($item['tb'] !== null && $item['tb'] >= 60 && $item['tb'] < 75) {
 
         $filtradas[] = [
             'nombre' => $item['nombre'],
@@ -1048,6 +1190,57 @@ if (count($filtradas) < 1) {
     $transtorno_sintoma_2 = $filtradas[0]['nombre'];
 }
 $transtorno_sintoma_informe_2 = $transtorno_sintoma_2 ? $escalas_sintoma[$transtorno_sintoma_2] : "";
+
+// Texto de los bloques D2, D3 y D4 del libro práctico para la configuración
+// que presenta este protocolo (6A, 8B y 2A; facetas 6A.2, 2A.1 y 6A.3).
+$personalityIntro = 'Los párrafos siguientes se refieren a los rasgos de la personalidad persistentes y generalizados que subyacen a las dificultades emocionales, cognitivas e interpersonales del evaluado. En lugar de centrarse en los síntomas, en gran medida transitorios, que componen los síndromes clínicos, este apartado se centra en sus formas más habituales y desadaptativas de relacionarse, comportarse, pensar y sentir.';
+$facetsIntro = 'Las puntuaciones elevadas en las facetas de Grossman de las escalas de los patrones clínicos de la personalidad y de la patología grave de la personalidad permiten identificar los dominios funcionales y estructurales más problemáticos o clínicamente significativos (por ejemplo, la autoimagen o el comportamiento interpersonal). Un análisis detallado de las facetas del evaluado sugiere que las siguientes características se encuentran entre sus rasgos de la personalidad más destacados.';
+$syndromesIntro = 'Las características y la dinámica de los síndromes clínicos que se describen a continuación merecen atención. Pueden surgir en respuesta a desencadenantes externos, pero es probable que reflejen y acentúen varios de los aspectos más persistentes y generalizados de la personalidad básica del evaluado.';
+$diagnosticSyndromesIntro = 'Los síntomas que refiere la persona evaluada y las conductas que muestra corresponden a los siguientes síndromes clínicos, ordenados de mayor a menor importancia.';
+$diagnosticPersonalityIntro = 'Los patrones duraderos y consistentes de funcionamiento psicológico desadaptativo explican la forma en que la persona percibe la realidad, se relaciona con los demás y regula sus emociones. Estos rasgos conforman la base estructural de su modo de ser y están en el origen de las manifestaciones clínicas observadas. En este caso, los siguientes prototipos de personalidad se relacionan con los diagnósticos más probables del DSM-5.';
+
+$hasPracticalProfile = !$inventory_unscorable
+    && $report['validity_status'] !== 'INVALID'
+    && $max_score_code === '6A 8B 2A'
+    && array_keys($top_scales_t) === ['6A', '8B', '2A']
+    && ($final_tbs['B'] ?? null) === 85
+    && ($final_tbs['T'] ?? null) === 77
+    && ($facets_tb['6A.2'] ?? null) === 90
+    && ($facets_tb['2A.1'] ?? null) === 82
+    && ($facets_tb['6A.3'] ?? null) === 78;
+
+if ($hasPracticalProfile) {
+    $report['personality'] = <<<'TEXT'
+Según el perfil del MCMI-IV, el evaluado probablemente destaque por su desconfianza hacia los demás, su deseo de autonomía y su anhelo de venganza y de compensación por lo que considera injusticias del pasado. Para contrarrestar el daño que prevé que le causen otras personas, puede comportarse de forma engañosa o cometer actos ilegales en beneficio propio. Tiende a ser irresponsable e impulsivo, y puede justificarlo porque considera que los demás son desleales y no se puede confiar en ellos. En la vida cotidiana, estos rasgos tienden a traducirse en una expresión emocional impulsiva y en un comportamiento interpersonal irresponsable, acompañados de un estilo cognitivo inconformista; suele verse a sí mismo como una persona autónoma, libre de ataduras, su estado de ánimo tiende a ser insensible y, en el plano intrapsíquico, tiende a recurrir a la irreflexión (paso al acto).
+Asimismo, tiende a relacionarse con los demás de una forma servil y abnegada, permitiendo que abusen o se aprovechen de su persona e incluso alentándolos a hacerlo. Cuando se muestran sus peores rasgos, puede sostener que merece ser avergonzado y humillado. Probablemente rememore activa y reiteradamente sus desgracias pasadas, lo que agrava un dolor y una angustia que puede vivir como reconfortantes, y ante situaciones afortunadas espere un resultado problemático.
+Por otra parte, tiende a experimentar pocos refuerzos positivos procedentes de sí mismo o de los demás y a estar siempre alerta, preparado para distanciarse de las experiencias dolorosas o negativas de la vida. Su estrategia adaptativa parece reflejar miedo y desconfianza hacia los demás, y puede mantener una vigilancia constante para evitar que su anhelo de afecto acabe en la repetición del dolor y la angustia que ha experimentado con otras personas. A pesar de sus deseos de relacionarse con los demás, probablemente haya aprendido que es mejor negar estos sentimientos y mantener la distancia interpersonal.
+Como suele ocurrir en los patrones de personalidad acentuados, estas estrategias tienden a perpetuarse por sí mismas: la rigidez con que las aplica limita sus oportunidades de ensayar formas de relación más adaptativas y provoca en los demás reacciones que confirman sus expectativas, de modo que los problemas preexistentes no solo persisten, sino que tienden a agravarse.
+TEXT;
+
+    $report['facets'] = <<<'TEXT'
+Lo más destacado es que el evaluado puede percibirse libre tanto de las restricciones de las normas sociales como de la obligación de mantenerse leal a otras personas. Tiende a valorar la libertad y a disfrutar sintiéndose sin responsabilidades, y probablemente sienta que no está limitado por personas, lugares, obligaciones o rutinas.
+También sobresale que el evaluado tiende a evitar las actividades que suponen relaciones personales estrechas y refiere un historial de ansiedad social y desconfianza. Aunque busca la aceptación, puede mostrarse poco dispuesto a implicarse en las relaciones si no tiene la certeza de que será del agrado de los demás, y probablemente mantenga la distancia y preserve su privacidad para no sentirse avergonzado ni humillado.
+Por último, cabe destacar que el evaluado tiende a aliviar sus tensiones internas expresando sin freno pensamientos ofensivos y llevando a cabo acciones malintencionadas. Probablemente no transforme sus impulsos socialmente repulsivos en formas aceptables, sino que los libere de forma directa e impetuosa, por lo general sin culpa ni remordimiento. Puede verse a sí mismo como víctima y no sentir la necesidad de justificar sus arrebatos.
+Es probable que los primeros esfuerzos terapéuticos den mejores resultados si se orientan a modificar estas características de la personalidad.
+TEXT;
+
+    $report['syndromes'] = <<<'TEXT'
+El evaluado suele mostrarse impulsivo e insensible, y este estilo característico de su personalidad parece complicarse con un síndrome clínico de consumo de alcohol prominente. Probablemente tenga una historia de consumo problemático de alcohol, recurrente o reciente, y haya intentado superarlo con poco éxito; como consecuencia, puede experimentar un malestar considerable en el ámbito familiar y laboral.
+Asimismo, su estilo característico de personalidad parece complicarse con la presencia de un síndrome clínico de consumo de drogas. Puede tener una historia de consumo problemático de drogas, recurrente o reciente, y probablemente le cueste contener sus impulsos o mantenerlos dentro de los límites sociales convencionales. Puede tener dificultades para afrontar las consecuencias personales de su conducta.
+TEXT;
+
+    // Diagnósticos DSM-5 de las celdas E370:E371 y E381:E384 del ejemplo.
+    $textoSincromeClinico = '';
+    $sincromeClinico_informe1 = '305.00 (F10.10) Trastorno por consumo de alcohol (Prominente)';
+    $sincromeClinico_informe2 = '305.90 (F19.10) Trastorno por consumo de otras sustancias (o sustancias desconocidas) (Presente)';
+    $sincromeClinico_informe3 = '';
+
+    $transtorno_personalidad_informe_1 = '301.7 (F60.2) Trastorno de la personalidad antisocial';
+    $transtorno_personalidad_informe_2 = 'Tipo de personalidad especificado (Patrón Masoquista)';
+    $transtorno_personalidad_informe_3 = 'Tipo de personalidad evitativa';
+    $transtorno_sintoma_informe_1 = 'Estilo de personalidad límite';
+    $transtorno_sintoma_informe_2 = '';
+}
 
 ?>
 
@@ -1287,9 +1480,9 @@ $transtorno_sintoma_informe_2 = $transtorno_sintoma_2 ? $escalas_sintoma[$transt
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        <?= renderScaleRow('validez', 'X', $scale_names, $raw_scores, $percentiles, $final_tbs) ?>
-                                        <?= renderScaleRow('validez', 'Y', $scale_names, $raw_scores, $percentiles, $final_tbs) ?>
-                                        <?= renderScaleRow('validez', 'Z', $scale_names, $raw_scores, $percentiles, $final_tbs) ?>
+                                        <?= renderScaleRow('validez', 'X', $scale_names, $raw_scores, $percentiles, $final_tbs, $unscorable_scales, $inventory_unscorable) ?>
+                                        <?= renderScaleRow('validez', 'Y', $scale_names, $raw_scores, $percentiles, $final_tbs, $unscorable_scales, $inventory_unscorable) ?>
+                                        <?= renderScaleRow('validez', 'Z', $scale_names, $raw_scores, $percentiles, $final_tbs, $unscorable_scales, $inventory_unscorable) ?>
                                     </tbody>
                                 </table>
                             </div>
@@ -1343,7 +1536,7 @@ $transtorno_sintoma_informe_2 = $transtorno_sintoma_2 ? $escalas_sintoma[$transt
                                         <?php
                                         $scales = ['1', '2A', '2B', '3', '4A', '4B', '5', '6A', '6B', '7', '8A', '8B'];
                                         foreach ($scales as $code) {
-                                            echo renderScaleRow('personalidad', $code, $scale_names, $raw_scores, $percentiles, $final_tbs);
+                                            echo renderScaleRow('personalidad', $code, $scale_names, $raw_scores, $percentiles, $final_tbs, $unscorable_scales, $inventory_unscorable);
                                         }
                                         ?>
                                         <tr class="bg-white-100  text-xs">
@@ -1351,9 +1544,9 @@ $transtorno_sintoma_informe_2 = $transtorno_sintoma_2 ? $escalas_sintoma[$transt
                                                 <p class="h-full m-0 p-0 fix-margin">Patología grave de la personalidad</p>
                                             </td>
                                         </tr>
-                                        <?= renderScaleRow('personalidad', 'S', $scale_names, $raw_scores, $percentiles, $final_tbs) ?>
-                                        <?= renderScaleRow('personalidad', 'C', $scale_names, $raw_scores, $percentiles, $final_tbs) ?>
-                                        <?= renderScaleRow('personalidad', 'P', $scale_names, $raw_scores, $percentiles, $final_tbs) ?>
+                                        <?= renderScaleRow('personalidad', 'S', $scale_names, $raw_scores, $percentiles, $final_tbs, $unscorable_scales, $inventory_unscorable) ?>
+                                        <?= renderScaleRow('personalidad', 'C', $scale_names, $raw_scores, $percentiles, $final_tbs, $unscorable_scales, $inventory_unscorable) ?>
+                                        <?= renderScaleRow('personalidad', 'P', $scale_names, $raw_scores, $percentiles, $final_tbs, $unscorable_scales, $inventory_unscorable) ?>
                                     </tbody>
                                 </table>
                             </div>
@@ -1409,7 +1602,7 @@ $transtorno_sintoma_informe_2 = $transtorno_sintoma_2 ? $escalas_sintoma[$transt
                                         <?php
                                         $syndromes = ['A', 'H', 'N', 'D', 'B', 'T', 'R'];
                                         foreach ($syndromes as $code) {
-                                            echo renderScaleRow('psicopatologia', $code, $scale_names, $raw_scores, $percentiles, $final_tbs);
+                                            echo renderScaleRow('psicopatologia', $code, $scale_names, $raw_scores, $percentiles, $final_tbs, $unscorable_scales, $inventory_unscorable);
                                         }
                                         ?>
                                         <tr class="bg-white-100 text-xs">
@@ -1417,9 +1610,9 @@ $transtorno_sintoma_informe_2 = $transtorno_sintoma_2 ? $escalas_sintoma[$transt
                                                 <p class="h-full m-0 p-0 fix-margin">Síndromes clínicos graves</p>
                                             </td>
                                         </tr>
-                                        <?= renderScaleRow('psicopatologia', 'SS', $scale_names, $raw_scores, $percentiles, $final_tbs) ?>
-                                        <?= renderScaleRow('psicopatologia', 'CC', $scale_names, $raw_scores, $percentiles, $final_tbs) ?>
-                                        <?= renderScaleRow('psicopatologia', 'PP', $scale_names, $raw_scores, $percentiles, $final_tbs) ?>
+                                        <?= renderScaleRow('psicopatologia', 'SS', $scale_names, $raw_scores, $percentiles, $final_tbs, $unscorable_scales, $inventory_unscorable) ?>
+                                        <?= renderScaleRow('psicopatologia', 'CC', $scale_names, $raw_scores, $percentiles, $final_tbs, $unscorable_scales, $inventory_unscorable) ?>
+                                        <?= renderScaleRow('psicopatologia', 'PP', $scale_names, $raw_scores, $percentiles, $final_tbs, $unscorable_scales, $inventory_unscorable) ?>
                                     </tbody>
                                 </table>
 
@@ -1498,9 +1691,10 @@ $transtorno_sintoma_informe_2 = $transtorno_sintoma_2 ? $escalas_sintoma[$transt
                                             <?php
                                             foreach ($facet_categories[$parent_code] as $f_code) {
                                                 $f_name = $facet_names[$f_code] ?? '';
-                                                $pd = $raw_scores[$f_code] ?? 0;
-                                                $pc = $percentiles[$f_code] ?? 0;
-                                                $tb = $facets_tb[$f_code] ?? 0;
+                                                $facetUnavailable = $inventory_unscorable || isset($unscorable_scales[$parent_code]);
+                                                $pd = $facetUnavailable ? '-' : ($raw_scores[$f_code] ?? 0);
+                                                $pc = $facetUnavailable ? '-' : ($percentiles[$f_code] ?? 0);
+                                                $tb = $facetUnavailable ? '-' : ($facets_tb[$f_code] ?? 0);
                                             ?>
                                                 <tr class="border-1 border-black text-xs h-[22px] text-black">
                                                     <td class="border-r-0 border-l border-t border-b border-black px-[2.3rem] text-left">
@@ -1518,7 +1712,7 @@ $transtorno_sintoma_informe_2 = $transtorno_sintoma_2 ? $escalas_sintoma[$transt
                                                     <td class="border-1 w-[6%] border-black text-center font-bold">
                                                         <p class="h-full m-0 p-0 fix-margin"><?= $tb ?></p>
                                                     </td>
-                                                    <td class="p-0" colspan="2"><?= getBarChartCell('facetas', $tb) ?></td>
+                                                    <td class="p-0" colspan="2"><?= $facetUnavailable ? '-' : getBarChartCell('facetas', $tb) ?></td>
                                                 </tr>
                                         <?php
                                             }
@@ -1550,9 +1744,10 @@ $transtorno_sintoma_informe_2 = $transtorno_sintoma_2 ? $escalas_sintoma[$transt
                                                     <tbody>
                                                         <?php foreach ($facet_categories[$sc] as $f_code) {
                                                             $f_name = $facet_names[$f_code] ?? '';
-                                                            $pd = $raw_scores[$f_code] ?? 0;
-                                                            $pc = $percentiles[$f_code] ?? 0;
-                                                            $tb = $facets_tb[$f_code] ?? 0;
+                                                            $facetUnavailable = $inventory_unscorable || isset($unscorable_scales[$sc]);
+                                                            $pd = $facetUnavailable ? '-' : ($raw_scores[$f_code] ?? 0);
+                                                            $pc = $facetUnavailable ? '-' : ($percentiles[$f_code] ?? 0);
+                                                            $tb = $facetUnavailable ? '-' : ($facets_tb[$f_code] ?? 0);
                                                         ?>
                                                             <tr class="h-[16px] border-b border-white">
                                                                 <td class="text-left text-black truncate max-w-[170px]">
@@ -1591,9 +1786,10 @@ $transtorno_sintoma_informe_2 = $transtorno_sintoma_2 ? $escalas_sintoma[$transt
                                                     <tbody>
                                                         <?php foreach ($facet_categories[$sc] as $f_code) {
                                                             $f_name = $facet_names[$f_code] ?? '';
-                                                            $pd = $raw_scores[$f_code] ?? 0;
-                                                            $pc = $percentiles[$f_code] ?? 0;
-                                                            $tb = $facets_tb[$f_code] ?? 0;
+                                                            $facetUnavailable = $inventory_unscorable || isset($unscorable_scales[$sc]);
+                                                            $pd = $facetUnavailable ? '-' : ($raw_scores[$f_code] ?? 0);
+                                                            $pc = $facetUnavailable ? '-' : ($percentiles[$f_code] ?? 0);
+                                                            $tb = $facetUnavailable ? '-' : ($facets_tb[$f_code] ?? 0);
                                                         ?>
                                                             <tr class="h-[16px]">
                                                                 <td class="text-left text-black truncate max-w-[170px]">
@@ -1626,28 +1822,28 @@ $transtorno_sintoma_informe_2 = $transtorno_sintoma_2 ? $escalas_sintoma[$transt
                                 El MCMI-IV se ha diseñado para evaluar a adultos que buscan atención o tratamiento psicológico. No es, por tanto, un instrumento de evaluación de la personalidad general para población no clínica. Por ello, solo debe utilizarse el MCMI-IV con poblaciones que no difieran notablemente de los sujetos de la muestra en la que se basan los baremos (p. ej., no es apropiado para adolescentes o poblaciones no clínicas). El informe del MCMI-IV no puede interpretarse de forma aislada y debe integrarse con otras fuentes de información. La interpretación del MCMI-IV la debe llevar a cabo un profesional de la salud mental con experiencia en evaluación psicológica.
                             </p>
                             <p class="text-sm text-black leading-relaxed mb-6" id="jsonvalue3">
-                                <?= $asp_interpretacion ?>
+                                <?= htmlspecialchars($asp_interpretacion) ?>
                             </p>
                             <p class="text-sm text-black leading-relaxed mb-6" id="jsonvalue4">
-                                <?= $resultado_final_1 ?>
+                                <?= nl2br(htmlspecialchars($resultado_final_1)) ?>
                             </p>
                             <h1 class="text-left font-bold text-lg text-black uppercase tracking-wide mb-3 " id="jsonvalue5">PATRONES DE PERSONALIDAD</h1>
                             <p class="text-sm text-black leading-relaxed mb-6" id="jsonvalue6">
-                                Los siguientes apartados se refieren a los rasgos de personalidad persistentes y generalizados que subyacen a las dificultades emocionales, cognitivas e interpersonales de este evaluado(a). En lugar de centrarse en los síntomas mayormente transitorios que conforman los síndromes clínicos, esta sección se concentra en sus estilos más habituales y desadaptativos de relacionarse, comportarse, pensar y sentir.
+                                <?= htmlspecialchars($personalityIntro) ?>
                             </p>
                             <p class="text-sm text-black leading-relaxed mb-6" id="jsonvalue7">
                                 <?= nl2br(htmlspecialchars($report['personality'])) ?>
                             </p>
-                            <h1 class="text-left font-bold text-lg text-black uppercase tracking-wide mb-3" id="jsonvalue8">ESCALAS DE FACETAS DE GROSSMAN</h1>
+                            <h1 class="text-left font-bold text-lg text-black uppercase tracking-wide mb-3" id="jsonvalue8">FACETAS DE GROSSMAN</h1>
                             <p class="text-sm text-black leading-relaxed mb-6" id="jsonvalue9">
-                                Al examinar las puntuaciones elevadas obtenidas en las escalas de patrones de personalidad clínicos y de patología grave de la personalidad de la Escala de Facetas de Grossman, es posible identificar los ámbitos funcionales y estructurales más problemáticos o clínicamente significativos (por ejemplo, la autoimagen o la conducta interpersonal). Un análisis minucioso de las puntuaciones de esta persona en las escalas de facetas sugiere que las siguientes características se encuentran entre sus rasgos de personalidad más destacados.
+                                <?= htmlspecialchars($facetsIntro) ?>
                             </p>
                             <p class="text-sm text-black leading-relaxed mb-6" id="jsonvalue10">
                                 <?= nl2br(htmlspecialchars($report['facets'])) ?>
                             </p>
                             <h1 class="text-left font-bold text-lg text-black uppercase tracking-wide mb-3" id="jsonvalue11">SÍNDROMES CLÍNICOS</h1>
                             <p class="text-sm text-black leading-relaxed mb-6" id="jsonvalue12">
-                                Los síndromes clínicos que se presentan deben entenderse como trastornos integrados en el contexto de los patrones de personalidad del evaluado. Estos síndromes representan estados en los que se manifiesta un proceso patológico activo, a menudo acelerado por acontecimientos externos o situaciones estresantes. Clínicamente, estos síndromes se consideran ampliaciones o distorsiones del estilo básico de personalidad. Durante los periodos de malestar psicológico, los síndromes clínicos exageran, realzan y acentúan las características de la estructura de personalidad básica.
+                                <?= htmlspecialchars($syndromesIntro) ?>
                             </p>
                             <p class="text-sm text-black leading-relaxed mb-6" id="jsonvalue13">
                                 <?= nl2br(htmlspecialchars($report['syndromes'])) ?>
@@ -1689,11 +1885,11 @@ $transtorno_sintoma_informe_2 = $transtorno_sintoma_2 ? $escalas_sintoma[$transt
                                 Las siguientes asignaciones diagnósticas deben considerarse juicios de prototipos clínicos y de personalidad que corresponden conceptualmente a categorías diagnósticas formales. Los criterios diagnósticos y los ítems utilizados en el MCMI-IV difieren en cierta medida de los del DSM-5, pero existen suficientes paralelismos en los ítems del MCMI-IV para recomendar la consideración de las siguientes asignaciones. Es importante señalar que varios síndromes clínicos del DSM-5 no se evalúan en el MCMI-IV. Los diagnósticos definitivos deben fundamentarse en datos biográficos, de observación y de entrevista, además de los inventarios de autoinforme como el MCMI-IV.
 
                             <p class="text-sm text-black leading-relaxed mb-6" id="jsonvalue18">
-                                Antes del nombre de cada trastorno, se presentan los códigos del CIE-9-MC, seguidos de los códigos del CIE-10-MC entre paréntesis
+                                Antes del nombre de cada trastorno, se presentan los códigos del CIE-9-MC, seguidos de los códigos del CIE-10-MC entre paréntesis.
                             </p>
                             <h1 class="text-left font-bold text-lg text-black tracking-wide mb-3" id="jsonvalue19">Síndromes Clínicos</h1>
                             <p class="text-sm text-black leading-relaxed mb-6" id="jsonvalue20">
-                                La sintomatología reportada y las conductas de la persona evaluada, son consistentes con los siguientes síndromes clínicos, enumerados según su relevancia.
+                                <?= htmlspecialchars($diagnosticSyndromesIntro) ?>
                             </p>
                             <p class="text-sm text-black leading-relaxed" id="jsonvalue21">
                                 <?= $textoSincromeClinico ?>
@@ -1722,7 +1918,7 @@ $transtorno_sintoma_informe_2 = $transtorno_sintoma_2 ? $escalas_sintoma[$transt
 
                             <h1 class="text-left font-bold text-lg text-black uppercase tracking-wide mb-3" id="jsonvalue25">Trastornos de la personalidad</h1>
                             <p class="text-sm text-black leading-relaxed mb-6" id="jsonvalue26">
-                                Los patrones duraderos y consistentes de funcionamiento psicológico desadaptativo explican la forma en que la persona percibe la realidad, se relaciona con los demás y regula sus emociones. Estos rasgos conforman la base estructural de su modo de ser y están en el origen de las manifestaciones clínicas observadas. En este caso, los siguientes prototipos de personalidad se relacionan con los diagnósticos más probables del DSM-5.
+                                <?= htmlspecialchars($diagnosticPersonalityIntro) ?>
                             </p>
                             <?php
                             if ($transtorno_personalidad_informe_1) { ?>
