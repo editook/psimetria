@@ -20,6 +20,14 @@ $idClient = 0;
 if (!isset($_SESSION['REST_type_user'])) {
     header("Location: " . LOCALHOST . "/signin.php");
 }
+if (($_SESSION['REST_type_user'] == 'CLIENTE' || $_SESSION['REST_type_user'] == 'Administrador') && (isset($_POST['add_email']))) {
+    $email = $_POST['email'];
+    $idUsuario = $_POST['iduser'];
+    $upsateEmail = ($userModel->updateEmail($email, $idUsuario));
+
+    header("Location: " . LOCALHOST . "/view/index.php");
+}
+
 if (($_SESSION['REST_type_user'] == 'Administrador' || $_SESSION['REST_type_user'] == 'CLIENTE') && (isset($_POST['id_type_question']) && isset($_POST['belong_id']) && isset($_POST['baremo_id']) && isset($_POST['age'])  && isset($_POST['sex']) && isset($_POST['id_client']))) {
     $hash = $answerModel->generateRandomKey();
     if (isset($_POST['id']) && $_POST['id'] != '') {
@@ -82,7 +90,9 @@ if ($idClient == 0) {
 ";
     exit;
 }
-
+$usuario = $userModel->getById($_SESSION['REST_id_user']);
+//var_dump($usuario["email_user"]);
+$usuarioEmail = $usuario["email_user"];
 
 //PAGINACION DE REGISTROS
 $pageSize = 10;
@@ -125,6 +135,9 @@ foreach ($questions as $value) {
 }
 
 $urlshare_client = urlencode($registerModel->encriptar($idClient . "_" . $param_extra, $claveEncriptado));
+
+
+
 ?>
 
 <!DOCTYPE html>
@@ -216,6 +229,13 @@ $urlshare_client = urlencode($registerModel->encriptar($idClient . "_" . $param_
         <!--Horizontal-main -->
         <?php include("../include/header_bottom.php"); ?>
         <!--Horizontal-main -->
+
+        <?php
+        if ($usuarioEmail == NULL) {
+
+            include("../view/modals/modal-alert-correo.php");
+        }
+        ?>
 
         <!-- main-content opened -->
         <div class="main-content horizontal-content">
@@ -317,7 +337,9 @@ $urlshare_client = urlencode($registerModel->encriptar($idClient . "_" . $param_
         border-radius: 20px;
         background: #ecf0fa;
         border: 1px solid #ecf0fa;" placeholder="Buscar..." type="search">
-                                        <button type="button" class="btn" onclick="search(`<?= LOCALHOST . '/view/register.php?client=' . $idClient . '&search=' ?>`)" style="position: relative;
+                                        <button type="button" class="btn"
+                                            onclick="search(`<?= LOCALHOST . '/view/register.php?client=' . $idClient . '&search=' ?>`)"
+                                            style="position: relative;
     top: 0;
     right: 60px;
         background-color: transparent;
@@ -327,8 +349,8 @@ $urlshare_client = urlencode($registerModel->encriptar($idClient . "_" . $param_
         font-size: 16px;
         padding-right: 13px;"><i class="fe fe-search"></i></button>
                                     </div>
-                                    <i class="mdi mdi-plus text-gray" data-bs-effect="effect-scale" onclick="updateClient()" data-bs-toggle="modal"
-                                        href="#modaldemo8" style="cursor:pointer"></i>
+                                    <i class="mdi mdi-plus text-gray" data-bs-effect="effect-scale" onclick="updateClient()"
+                                        data-bs-toggle="modal" href="#modaldemo8" style="cursor:pointer"></i>
                                 </div>
 
                                 <p class="tx-12 tx-gray-500 mb-2">Registro de todos los pacientes registradas</p>
@@ -363,7 +385,9 @@ $urlshare_client = urlencode($registerModel->encriptar($idClient . "_" . $param_
 
                                                     <td class="text-center">
                                                         <span class="label text-<?= $data['status'] == 'PENDIENTE' ? 'warning' : 'success' ?> d-flex">
-                                                            <div class="dot-label bg-<?= $data['status'] == 'PENDIENTE' ? 'warning' : 'success' ?>-300 me-1"></div><?= $data['status'] ?>
+                                                            <div
+                                                                class="dot-label bg-<?= $data['status'] == 'PENDIENTE' ? 'warning' : 'success' ?>-300 me-1">
+                                                            </div><?= $data['status'] ?>
                                                         </span>
                                                     </td>
                                                     <td>
@@ -394,25 +418,48 @@ $urlshare_client = urlencode($registerModel->encriptar($idClient . "_" . $param_
                                                                 $status = "MANTENIMIENTO";
                                                             }
                                                             ?>
-                                                            <div class="pe-1  mb-xl-0" style="cursor:pointer" onclick="page(`<?= LOCALHOST . '/view/form' . $redirect . '.php?client=' . $idClient . '&patient=' . $data['id'] ?>`)"><span class="badge bg-primary-transparent text-primary ms-auto float-end"><?= $text_test ?></span></div>
-                                                            <div class="pe-1  mb-xl-0" style="<?= $data['status'] == 'PENDIENTE' ? 'pointer-events: none;opacity: 0.3;' : 'cursor:pointer' ?>" onclick="page(`<?= LOCALHOST . '/view/result' . $redirect . '.php?client=' . $idClient . '&patient=' . $data['id'] ?>`,`<?= $status ?>`)"><span class="badge <?= $status == 'MANTENIMIENTO' ? 'bg-success-transparent' : 'bg-primary-transparent' ?> text-primary ms-auto float-end">Resultado</span></div>
+                                                            <div class="pe-1  mb-xl-0" style="cursor:pointer"
+                                                                onclick="page(`<?= LOCALHOST . '/view/form' . $redirect . '.php?client=' . $idClient . '&patient=' . $data['id'] ?>`)">
+                                                                <span
+                                                                    class="badge bg-primary-transparent text-primary ms-auto float-end"><?= $text_test ?></span>
+                                                            </div>
+                                                            <div class="pe-1  mb-xl-0"
+                                                                style="<?= $data['status'] == 'PENDIENTE' ? 'pointer-events: none;opacity: 0.3;' : 'cursor:pointer' ?>"
+                                                                onclick="page(`<?= LOCALHOST . '/view/result' . $redirect . '.php?client=' . $idClient . '&patient=' . $data['id'] ?>`,`<?= $status ?>`)">
+                                                                <span
+                                                                    class="badge <?= $status == 'MANTENIMIENTO' ? 'bg-success-transparent' : 'bg-primary-transparent' ?> text-primary ms-auto float-end">Resultado</span>
+                                                            </div>
                                                             <?php if ($data['status'] === 'PENDIENTE') { ?>
                                                                 <div class="pe-1 mb-xl-0">
-                                                                    <button type="button" class="badge bg-danger-transparent text-danger border-0" title="Marcar como terminado" data-bs-toggle="modal" data-bs-target="#modalfinalize" onclick="prepareFinalize(<?= (int) $data['id'] ?>)">Finalizar</button>
+                                                                    <button type="button" class="badge bg-danger-transparent text-danger border-0"
+                                                                        title="Marcar como terminado" data-bs-toggle="modal" data-bs-target="#modalfinalize"
+                                                                        onclick="prepareFinalize(<?= (int) $data['id'] ?>)">Finalizar</button>
                                                                 </div>
                                                             <?php } ?>
 
-                                                            <div class="pe-1  mb-xl-0" title="Editar registro" style="cursor:pointer" data-bs-effect="effect-scale" data-bs-toggle="modal"
-                                                                href="#modaldemo8" onclick="updateClient(`<?= $data['id'] ?>`,`<?= $data['id_client'] ?>`,`<?= $data['age'] ?>`,`<?= $data['sex'] ?>`,`<?= $data['id_type_question'] ?>`,`<?= $data['baremo_id'] ?>`)"><i class="fs-5 text-warning las la-pen"></i></div>
+                                                            <div class="pe-1  mb-xl-0" title="Editar registro" style="cursor:pointer"
+                                                                data-bs-effect="effect-scale" data-bs-toggle="modal" href="#modaldemo8"
+                                                                onclick="updateClient(`<?= $data['id'] ?>`,`<?= $data['id_client'] ?>`,`<?= $data['age'] ?>`,`<?= $data['sex'] ?>`,`<?= $data['id_type_question'] ?>`,`<?= $data['baremo_id'] ?>`)">
+                                                                <i class="fs-5 text-warning las la-pen"></i>
+                                                            </div>
 
-                                                            <div class="pe-1  mb-xl-0" title="Compartir enlace" style="cursor:pointer" data-bs-effect="effect-scale" data-bs-toggle="modal"
-                                                                href="#modalshare9" onclick="openShareLink(`<?= $urlshare_client ?>`,`<?= $redirect ?>`,`<?= $data['urlshare'] ?>`)"><i class="fs-5 text-success las la-share"></i></div>
+                                                            <div class="pe-1  mb-xl-0" title="Compartir enlace" style="cursor:pointer"
+                                                                data-bs-effect="effect-scale" data-bs-toggle="modal" href="#modalshare9"
+                                                                onclick="openShareLink(`<?= $urlshare_client ?>`,`<?= $redirect ?>`,`<?= $data['urlshare'] ?>`)">
+                                                                <i class="fs-5 text-success las la-share"></i>
+                                                            </div>
                                                             <?php if ($data['id_type_question'] == 7) { ?>
-                                                                <div class="pe-1  mb-xl-0" title="Compartir enlace - Campos ocultos" style="cursor:pointer" data-bs-effect="effect-scale" data-bs-toggle="modal"
-                                                                    href="#modalshare9" onclick="openShareLink(`<?= $urlshare_client ?>`,`<?= $redirect ?>`,`<?= $data['urlshare'] ?>`,`Qc0Ut_k_tdLIeCiD4sVH7gZV`)"><i class="fs-5 text-info las la-share-alt"></i></div>
+                                                                <div class="pe-1  mb-xl-0" title="Compartir enlace - Campos ocultos" style="cursor:pointer"
+                                                                    data-bs-effect="effect-scale" data-bs-toggle="modal" href="#modalshare9"
+                                                                    onclick="openShareLink(`<?= $urlshare_client ?>`,`<?= $redirect ?>`,`<?= $data['urlshare'] ?>`,`Qc0Ut_k_tdLIeCiD4sVH7gZV`)">
+                                                                    <i class="fs-5 text-info las la-share-alt"></i>
+                                                                </div>
 
                                                             <?php } ?>
-                                                            <div class="pe-1  mb-xl-0" title="Eliminar registro" onclick="eliminarRegistro(`<?= $data['id_client'] ?>`,`<?= $data['id'] ?>`)" href="#modalremove1" data-bs-effect="effect-scale" data-bs-toggle="modal" style="cursor:pointer"><i class="fs-5 text-danger las la-trash"></i></div>
+                                                            <div class="pe-1  mb-xl-0" title="Eliminar registro"
+                                                                onclick="eliminarRegistro(`<?= $data['id_client'] ?>`,`<?= $data['id'] ?>`)"
+                                                                href="#modalremove1" data-bs-effect="effect-scale" data-bs-toggle="modal"
+                                                                style="cursor:pointer"><i class="fs-5 text-danger las la-trash"></i></div>
                                                         </div>
 
                                                     </td>
@@ -430,23 +477,32 @@ $urlshare_client = urlencode($registerModel->encriptar($idClient . "_" . $param_
                                         <nav aria-label="Paginación de registros">
                                             <ul class="pagination mb-0">
                                                 <li class="page-item <?= $currentPage <= 1 ? 'disabled' : '' ?>">
-                                                    <a class="page-link" style="width: 95%;" href="<?= htmlspecialchars($buildPageUrl(max(1, $currentPage - 1))) ?>" aria-label="Anterior">Anterior</a>
+                                                    <a class="page-link" style="width: 95%;"
+                                                        href="<?= htmlspecialchars($buildPageUrl(max(1, $currentPage - 1))) ?>"
+                                                        aria-label="Anterior">Anterior</a>
                                                 </li>
                                                 <?php if ($paginationStart > 1): ?>
-                                                    <li class="page-item"><a class="page-link" href="<?= htmlspecialchars($buildPageUrl(1)) ?>">1</a></li>
-                                                    <?php if ($paginationStart > 2): ?><li class="page-item disabled"><span class="page-link">…</span></li><?php endif; ?>
+                                                    <li class="page-item"><a class="page-link" href="<?= htmlspecialchars($buildPageUrl(1)) ?>">1</a>
+                                                    </li>
+                                                    <?php if ($paginationStart > 2): ?><li class="page-item disabled"><span class="page-link">…</span>
+                                                        </li><?php endif; ?>
                                                 <?php endif; ?>
                                                 <?php for ($pageNumber = $paginationStart; $pageNumber <= $paginationEnd; $pageNumber++): ?>
                                                     <li class="page-item <?= $pageNumber === $currentPage ? 'active' : '' ?>">
-                                                        <a class="page-link" href="<?= htmlspecialchars($buildPageUrl($pageNumber)) ?>" <?= $pageNumber === $currentPage ? 'aria-current="page"' : '' ?>><?= $pageNumber ?></a>
+                                                        <a class="page-link" href="<?= htmlspecialchars($buildPageUrl($pageNumber)) ?>"
+                                                            <?= $pageNumber === $currentPage ? 'aria-current="page"' : '' ?>><?= $pageNumber ?></a>
                                                     </li>
                                                 <?php endfor; ?>
                                                 <?php if ($paginationEnd < $totalPages): ?>
-                                                    <?php if ($paginationEnd < $totalPages - 1): ?><li class="page-item disabled"><span class="page-link">…</span></li><?php endif; ?>
-                                                    <li class="page-item"><a class="page-link" href="<?= htmlspecialchars($buildPageUrl($totalPages)) ?>"><?= $totalPages ?></a></li>
+                                                    <?php if ($paginationEnd < $totalPages - 1): ?><li class="page-item disabled"><span
+                                                                class="page-link">…</span></li><?php endif; ?>
+                                                    <li class="page-item"><a class="page-link"
+                                                            href="<?= htmlspecialchars($buildPageUrl($totalPages)) ?>"><?= $totalPages ?></a></li>
                                                 <?php endif; ?>
                                                 <li class="page-item <?= $currentPage >= $totalPages ? 'disabled' : '' ?>">
-                                                    <a class="page-link" style="width: 95%;" href="<?= htmlspecialchars($buildPageUrl(min($totalPages, $currentPage + 1))) ?>" aria-label="Siguiente">Siguiente</a>
+                                                    <a class="page-link" style="width: 95%;"
+                                                        href="<?= htmlspecialchars($buildPageUrl(min($totalPages, $currentPage + 1))) ?>"
+                                                        aria-label="Siguiente">Siguiente</a>
                                                 </li>
                                             </ul>
                                         </nav>
@@ -522,6 +578,11 @@ $urlshare_client = urlencode($registerModel->encriptar($idClient . "_" . $param_
 
     <!-- custom js -->
     <script src="../../assets/js/custom.js?v=<?= VERSION_CODE ?>"></script>
+
+    <script src="../../assets/js/modal-alert-correo.js?v=<?= VERSION_CODE ?>"></script>
+
+
+
     <script>
         const baremos = <?= json_encode($baremos); ?>;
         const selectElement = document.getElementById("baremo_id");
@@ -578,7 +639,8 @@ $urlshare_client = urlencode($registerModel->encriptar($idClient . "_" . $param_
             if (hidden != "") {
                 hidden = "&h=" + hidden;
             }
-            var url = '<?= LOCALHOST ?>' + "/view/form" + redirect + ".php?client=" + client_id + "&patient=" + patient_id + hidden;
+            var url = '<?= LOCALHOST ?>' + "/view/form" + redirect + ".php?client=" + client_id + "&patient=" + patient_id +
+                hidden;
             const input_share_model = document.getElementById("input_share_model");
             input_share_model.value = url;
         }

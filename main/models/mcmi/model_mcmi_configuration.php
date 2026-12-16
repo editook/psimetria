@@ -218,7 +218,7 @@ class ModelMcmiConfiguration
             '120' => ['personality' => -10, 'severe_clinical' => -5],
         ];
         $this->anx_dep_adjustments = [
-            '0' => ['mel_mas_lim' => 0, 'evi_szt' => 0],
+            '0' => ['mel_mas_lim' => -1, 'evi_szt' => -1],
             '1' => ['mel_mas_lim' => -1, 'evi_szt' => -1],
             '2' => ['mel_mas_lim' => -1, 'evi_szt' => -1],
             '3' => ['mel_mas_lim' => -1, 'evi_szt' => -1],
@@ -361,17 +361,23 @@ class ModelMcmiConfiguration
         ];
     }
 
-    public function score($answers, $baremo_id)
+    public function score($answers, $baremo_id, $age = null)
     {
         $baremo = ($baremo_id == 59) ? new ModelBaremoEspania() : new ModelBaremoEeuu();
 
-        // 1. Convert answers list to map item_order -> response
+        // Only stored binary responses are scored. NULLs and malformed values are omissions.
         $responses = [];
         foreach ($answers as $ans) {
-            if ($ans['response'] !== null) {
-                $responses[intval($ans['item_order'])] = intval($ans['response']);
+            $item_order = (int) ($ans['item_order'] ?? 0);
+            $response = $ans['response'] ?? null;
+            if ($item_order >= 1 && $item_order <= 195 && in_array($response, [0, 1, '0', '1'], true)) {
+                $responses[$item_order] = (int) $response;
             }
         }
+        $missing_item_orders = array_values(array_diff(range(1, 195), array_keys($responses)));
+        $missing_item_count = count($missing_item_orders);
+        $underage = $age !== null && $age !== '' && (int) $age < 18;
+        $inventory_unscorable = $missing_item_count >= 14 || $underage;
 
         // 2. Calculate Raw Scores (PD)
         $raw_scores = [];
@@ -405,6 +411,19 @@ class ModelMcmiConfiguration
             'Deseabilidad social' => 'Y',
             'Devaluación' => 'Z'
         ];
+
+        // Per the workbook, a scale is unavailable with at least five omitted items.
+        $unscorable_scales = [];
+        foreach ($scale_map as $scale_name => $code) {
+            if (in_array($code, ['X', 'Y', 'Z'], true)) {
+                continue;
+            }
+            $scale_items = array_unique(array_column($this->scale_rules[$scale_name] ?? [], 'item'));
+            $omitted = array_intersect($scale_items, $missing_item_orders);
+            if (count($omitted) >= 5) {
+                $unscorable_scales[$code] = count($omitted);
+            }
+        }
 
         foreach ($scale_map as $scale_name => $code) {
             $raw_scores[$code] = 0;
@@ -450,7 +469,7 @@ class ModelMcmiConfiguration
         foreach ($this->scale_rules['INCONSISTENCIA'] as $pair) {
             $ansA = $responses[$pair[0]] ?? null;
             $ansB = $responses[$pair[1]] ?? null;
-            if ($ansA != null && $ansB != null) {
+            if ($ansA !== null && $ansB !== null) {
                 if ($ansA !== $ansB) {
                     $inconsistencia++;
                 }
@@ -460,6 +479,10 @@ class ModelMcmiConfiguration
         // 3. Convert PD to Initial TB using Baremos
         $initial_tbs = [];
         foreach ($scale_map as $scale_name => $code) {
+            if (isset($unscorable_scales[$code])) {
+                $initial_tbs[$code] = null;
+                continue;
+            }
             $pd = $raw_scores[$code];
             $method_name = "getValue" . str_replace('.', '_', $code);
             if (method_exists($baremo, $method_name)) {
@@ -475,13 +498,16 @@ class ModelMcmiConfiguration
         $x_adj = $this->sinceridad_adjustments[strval($x_pd)] ?? ['personality' => 0, 'severe_clinical' => 0];
 
         // Anxiety/Depression A/CC Adjustment
-        $a_tb = $initial_tbs['A'];
-        $cc_tb = $initial_tbs['CC'];
+        $a_tb = $initial_tbs['A'] === null ? 0 : max(0, min(115, $initial_tbs['A'] + $x_adj['severe_clinical']));
+        $cc_tb = $initial_tbs['CC'] === null ? 0 : max(0, min(115, $initial_tbs['CC'] + $x_adj['severe_clinical']));
         $w3 = max(0, $a_tb - 75);
         $w4 = max(0, $cc_tb - 75);
         $w5 = $w3 + $w4;
 
-        $ad_adj = $this->anx_dep_adjustments[strval($w5)] ?? ['mel_mas_lim' => 0, 'evi_szt' => 0];
+        $apply_ad_adjustment = ($a_tb >= 75 || $cc_tb >= 75);
+        $ad_adj = $apply_ad_adjustment
+            ? ($this->anx_dep_adjustments[strval($w5)] ?? ['mel_mas_lim' => 0, 'evi_szt' => 0])
+            : ['mel_mas_lim' => 0, 'evi_szt' => 0];
 
         // 5. Apply Adjustments to get Final TB
         $final_tbs = [];
@@ -495,6 +521,12 @@ class ModelMcmiConfiguration
         foreach ($scale_map as $scale_name => $code) {
             if (in_array($code, ['X', 'Y', 'Z'])) {
                 $final_tbs[$code] = $initial_tbs[$code];
+                $adjustments_applied[$code] = ['x' => 0, 'ad' => 0];
+                continue;
+            }
+
+            if (isset($unscorable_scales[$code])) {
+                $final_tbs[$code] = null;
                 $adjustments_applied[$code] = ['x' => 0, 'ad' => 0];
                 continue;
             }
@@ -517,13 +549,8 @@ class ModelMcmiConfiguration
                 $ad_val = $ad_adj['mel_mas_lim'];
             }
 
-            $final_tb = $init_tb + $x_val + $ad_val;
-            $final_tb = max(0, min(115, $final_tb));
-
-            // PRECISION ADJUSTMENT: TB + PC/1000 + PD/1000000
-            $pd = $raw_scores[$code] ?? 0;
-            $pc = $percentiles[$code] ?? 0;
-            $final_tbs[$code] = $final_tb + ($pc / 1000) + ($pd / 1000000);
+            $tb_after_x = max(0, min(115, $init_tb + $x_val));
+            $final_tbs[$code] = max(0, min(115, $tb_after_x + $ad_val));
 
             $adjustments_applied[$code] = ['x' => $x_val, 'ad' => $ad_val];
         }
@@ -531,6 +558,10 @@ class ModelMcmiConfiguration
         // 6. Look up Percentiles (PC)
         $percentiles = [];
         foreach ($scale_map as $scale_name => $code) {
+            if ($final_tbs[$code] === null) {
+                $percentiles[$code] = null;
+                continue;
+            }
             $tb = $final_tbs[$code];
             $method_name = "getPercentil" . str_replace('.', '_', $code);
             if (method_exists($baremo, $method_name)) {
@@ -544,6 +575,13 @@ class ModelMcmiConfiguration
         $facets_tb = [];
         foreach ($this->scale_rules as $scale_name => $rules) {
             if (preg_match('/^[0-9A-Z_\.]+\.[0-9]+$/', $scale_name)) {
+                $parent_code = explode('.', $scale_name, 2)[0];
+                if (isset($unscorable_scales[$parent_code])) {
+                    $raw_scores[$scale_name] = null;
+                    $percentiles[$scale_name] = null;
+                    $facets_tb[$scale_name] = null;
+                    continue;
+                }
                 $pd = $raw_scores[$scale_name];
 
                 $method_name = "getPercentilFacet" . str_replace('.', '_', $scale_name);
@@ -563,7 +601,15 @@ class ModelMcmiConfiguration
         }
 
         // 7. Generate Narratives
-        $validity = $this->getValidityStatus($invalidez, $inconsistencia);
+        $personality_codes = ['1', '2A', '2B', '3', '4A', '4B', '5', '6A', '6B', '7', '8A', '8B'];
+        $scorable_personality_tbs = [];
+        foreach ($personality_codes as $code) {
+            if (!isset($unscorable_scales[$code]) && isset($final_tbs[$code])) {
+                $scorable_personality_tbs[] = $final_tbs[$code];
+            }
+        }
+        $flat_profile = !$scorable_personality_tbs || max($scorable_personality_tbs) < 60;
+        $validity = $this->getValidityStatus($invalidez, $inconsistencia, $raw_scores['X'], $flat_profile, $inventory_unscorable, $missing_item_count, $underage);
         $report = [];
         $report['validity_text'] = $validity['message'];
         $report['validity_status'] = $validity['status'];
@@ -573,9 +619,9 @@ class ModelMcmiConfiguration
             $report['facets'] = "El protocolo se considera inválido para su interpretación.";
             $report['syndromes'] = "El protocolo se considera inválido para su interpretación.";
         } else {
-            $report['personality'] = $this->getPersonalityReport($final_tbs, $percentiles);
-            $report['facets'] = $this->getFacetsReport($final_tbs, $percentiles, $facets_tb);
-            $report['syndromes'] = $this->getSyndromesReport($final_tbs, $percentiles);
+            $report['personality'] = $this->getPersonalityReport($final_tbs, $percentiles, $raw_scores);
+            $report['facets'] = $this->getFacetsReport($final_tbs, $percentiles, $facets_tb, $raw_scores, $unscorable_scales);
+            $report['syndromes'] = $this->getSyndromesReport($final_tbs, $percentiles, $raw_scores, $unscorable_scales);
         }
 
         return [
@@ -587,12 +633,38 @@ class ModelMcmiConfiguration
             'facets_tb' => $facets_tb,
             'invalidez' => $invalidez,
             'inconsistencia' => $inconsistencia,
+            'missing_item_count' => $missing_item_count,
+            'missing_item_orders' => $missing_item_orders,
+            'unscorable_scales' => $unscorable_scales,
+            'inventory_unscorable' => $inventory_unscorable,
+            'inventory_unscorable_reason' => $underage ? 'underage' : ($missing_item_count >= 14 ? 'too_many_omissions' : null),
             'report' => $report
         ];
     }
 
-    public function getValidityStatus($invalidez, $inconsistencia)
+    public function getValidityStatus($invalidez, $inconsistencia, $sinceridad = null, $flat_profile = false, $inventory_unscorable = false, $missing_item_count = 0, $underage = false)
     {
+        if ($inventory_unscorable) {
+            $reason = $underage
+                ? 'porque la persona evaluada es menor de 18 años.'
+                : "porque hay $missing_item_count ítems sin respuesta o con doble marca.";
+            return [
+                'status' => 'INVALID',
+                'message' => 'Los resultados de la aplicación del MCMI-IV se consideran impuntuables ' . $reason
+            ];
+        }
+        if ($sinceridad !== null && ($sinceridad < 7 || $sinceridad > 114)) {
+            return [
+                'status' => 'INVALID',
+                'message' => 'Los resultados de la aplicación del MCMI-IV deben considerarse inválidos porque la puntuación directa de sinceridad (X) está fuera del intervalo interpretable.'
+            ];
+        }
+        if ($flat_profile) {
+            return [
+                'status' => 'INVALID',
+                'message' => 'Los resultados de la aplicación del MCMI-IV deben considerarse inválidos porque todas las tasas base de las escalas de los patrones clínicos de la personalidad (de la 1 a la 8B) son inferiores a 60.'
+            ];
+        }
         if ($invalidez >= 2 && $inconsistencia >= 20) {
             return [
                 'status' => 'INVALID',
@@ -623,51 +695,53 @@ class ModelMcmiConfiguration
                 'message' => "El protocolo se sitúa en el rango de los considerados cuestionables a partir del indicador de respuestas aleatorias V (Invalidez), que presenta una puntuación que, sin alcanzar el umbral de invalidez, reduce la consistencia general del perfil. Tal patrón puede deberse a problemas de lectura o limitaciones lingüísticas, dificultad para mantener la atención, deterioro cognitivo, descuido, indiferencia, fatiga o falta de cooperación; cabe investigar las posibles causas y, entretanto, las elevaciones del perfil deben contrastarse con la información obtenida más allá del inventario, es decir, entrevista clínica, historial psicosocial y otras fuentes, antes de extraer conclusiones definitivas."
             ];
         }
+        if ($sinceridad !== null && ($sinceridad < 7 || $sinceridad > 114)) {
+            return [
+                'status' => 'INVALID',
+                'message' => 'Los resultados de la aplicación del MCMI-IV deben considerarse inválidos porque la puntuación directa del índice de Sinceridad (escala X) queda fuera de los límites de interpretación.'
+            ];
+        }
         return [
             'status' => 'VALID',
             'message' => "El perfil es interpretable: las escalas V (Invalidez) y W (Inconsistencia) no muestran un patrón compatible con respuestas aleatorias, de modo que el perfil puede analizarse a partir de las elevaciones que presenta."
         ];
     }
 
-    private function getPersonalityReport($final_tbs, $percentiles)
+    private function getPersonalityReport($final_tbs, $percentiles, $raw_scores = [])
     {
         // Find top clinical personality scales
-        $p_scales = [
-            '1' => $final_tbs['1'] + $percentiles['1'] / 1000 + $final_tbs['1'] / 1000000,
-            '2A' => $final_tbs['2A'] + $percentiles['2A'] / 1000 + $final_tbs['2A'] / 1000000,
-            '2B' => $final_tbs['2B'] + $percentiles['2B'] / 1000 + $final_tbs['2B'] / 1000000,
-            '3' => $final_tbs['3'] + $percentiles['3'] / 1000 + $final_tbs['3'] / 1000000,
-            '4A' => $final_tbs['4A'] + $percentiles['4A'] / 1000 + $final_tbs['4A'] / 1000000,
-            '4B' => $final_tbs['4B'] + $percentiles['4B'] / 1000 + $final_tbs['4B'] / 1000000,
-            '5' => $final_tbs['5'] + $percentiles['5'] / 1000 + $final_tbs['5'] / 1000000,
-            '6A' => $final_tbs['6A'] + $percentiles['6A'] / 1000 + $final_tbs['6A'] / 1000000,
-            '6B' => $final_tbs['6B'] + $percentiles['6B'] / 1000 + $final_tbs['6B'] / 1000000,
-            '7' => $final_tbs['7'] + $percentiles['7'] / 1000 + $final_tbs['7'] / 1000000,
-            '8A' => $final_tbs['8A'] + $percentiles['8A'] / 1000 + $final_tbs['8A'] / 1000000,
-            '8B' => $final_tbs['8B'] + $percentiles['8B'] / 1000 + $final_tbs['8B'] / 1000000
-        ];
+        $p_scales = [];
+        foreach (['1', '2A', '2B', '3', '4A', '4B', '5', '6A', '6B', '7', '8A', '8B', 'S', 'C', 'P'] as $position => $code) {
+            if (($final_tbs[$code] ?? null) !== null) {
+                $severe_priority = in_array($code, ['S', 'C', 'P'], true) && $final_tbs[$code] >= 75 ? 0.5 : 0;
+                $order_priority = (100 - $position) / 1000000;
+                $p_scales[$code] = $final_tbs[$code] + $severe_priority + (($raw_scores[$code] ?? 0) / 1000) + $order_priority;
+            }
+        }
 
         arsort($p_scales);
         $sorted_codes = array_keys($p_scales);
 
-        $aq205 = $sorted_codes[0];
-        $aq206 = $final_tbs[$aq205];
+        $aq205 = $sorted_codes[0] ?? '';
+        $aq206 = $final_tbs[$aq205] ?? 0;
 
-        $aq207 = $sorted_codes[1];
-        $aq208 = $final_tbs[$aq207];
+        $aq207 = $sorted_codes[1] ?? '';
+        $aq208 = $final_tbs[$aq207] ?? 0;
 
-        $aq209 = $sorted_codes[2];
-        $aq210 = $final_tbs[$aq209];
+        $aq209 = $sorted_codes[2] ?? '';
+        $aq210 = $final_tbs[$aq209] ?? 0;
 
         // Find highest severe scale (S, C, P)
-        $severe_scales = [
-            'S' => $final_tbs['S'],
-            'C' => $final_tbs['C'],
-            'P' => $final_tbs['P']
-        ];
+        $severe_scales = array_filter([
+            'S' => $final_tbs['S'] ?? null,
+            'C' => $final_tbs['C'] ?? null,
+            'P' => $final_tbs['P'] ?? null
+        ], static function ($tb) {
+            return $tb !== null;
+        });
         arsort($severe_scales);
-        $aq211 = array_keys($severe_scales)[0];
-        $aq212 = $severe_scales[$aq211];
+        $aq211 = array_keys($severe_scales)[0] ?? '';
+        $aq212 = $severe_scales[$aq211] ?? 0;
         if ($aq212 < 85) {
             $aq211 = "";
             $aq212 = 0;
@@ -851,23 +925,17 @@ class ModelMcmiConfiguration
         return trim($text);
     }
 
-    private function getFacetsReport($final_tbs, $percentiles, $facets_tb)
+    private function getFacetsReport($final_tbs, $percentiles, $facets_tb, $raw_scores = [], $unscorable_scales = [])
     {
         // Find top clinical personality scales
-        $p_scales = [
-            '1' => $final_tbs['1'] + $percentiles['1'] / 1000 + $final_tbs['1'] / 1000000,
-            '2A' => $final_tbs['2A'] + $percentiles['2A'] / 1000 + $final_tbs['2A'] / 1000000,
-            '2B' => $final_tbs['2B'] + $percentiles['2B'] / 1000 + $final_tbs['2B'] / 1000000,
-            '3' => $final_tbs['3'] + $percentiles['3'] / 1000 + $final_tbs['3'] / 1000000,
-            '4A' => $final_tbs['4A'] + $percentiles['4A'] / 1000 + $final_tbs['4A'] / 1000000,
-            '4B' => $final_tbs['4B'] + $percentiles['4B'] / 1000 + $final_tbs['4B'] / 1000000,
-            '5' => $final_tbs['5'] + $percentiles['5'] / 1000 + $final_tbs['5'] / 1000000,
-            '6A' => $final_tbs['6A'] + $percentiles['6A'] / 1000 + $final_tbs['6A'] / 1000000,
-            '6B' => $final_tbs['6B'] + $percentiles['6B'] / 1000 + $final_tbs['6B'] / 1000000,
-            '7' => $final_tbs['7'] + $percentiles['7'] / 1000 + $final_tbs['7'] / 1000000,
-            '8A' => $final_tbs['8A'] + $percentiles['8A'] / 1000 + $final_tbs['8A'] / 1000000,
-            '8B' => $final_tbs['8B'] + $percentiles['8B'] / 1000 + $final_tbs['8B'] / 1000000
-        ];
+        $p_scales = [];
+        foreach (['1', '2A', '2B', '3', '4A', '4B', '5', '6A', '6B', '7', '8A', '8B', 'S', 'C', 'P'] as $code) {
+            if (!isset($unscorable_scales[$code]) && ($final_tbs[$code] ?? null) !== null) {
+                $severe_priority = in_array($code, ['S', 'C', 'P'], true) && $final_tbs[$code] >= 75 ? 0.5 : 0;
+                $order_priority = (100 - array_search($code, ['1', '2A', '2B', '3', '4A', '4B', '5', '6A', '6B', '7', '8A', '8B', 'S', 'C', 'P'], true)) / 1000000;
+                $p_scales[$code] = $final_tbs[$code] + $severe_priority + (($raw_scores[$code] ?? 0) / 1000) + $order_priority;
+            }
+        }
         arsort($p_scales);
         $top3_scales = array_slice(array_keys($p_scales), 0, 3);
 
@@ -884,24 +952,27 @@ class ModelMcmiConfiguration
             '6B' => ['6B.1', '6B.2', '6B.3'],
             '7' => ['7.1', '7.2', '7.3'],
             '8A' => ['8A.1', '8A.2', '8A.3'],
-            '8B' => ['8B.1', '8B.2', '8B.3']
+            '8B' => ['8B.1', '8B.2', '8B.3'],
+            'S' => ['S.1', 'S.2', 'S.3'],
+            'C' => ['C.1', 'C.2', 'C.3'],
+            'P' => ['P.1', 'P.2', 'P.3']
         ];
 
         $candidate_facets = [];
         // Loop over the 3 highest personality scales
         for ($idx = 0; $idx < 3; $idx++) {
-            $scale = $top3_scales[$idx];
-            $scale_tb = $final_tbs[$scale];
+            $scale = $top3_scales[$idx] ?? null;
+            if ($scale === null) continue;
+            $scale_tb = $final_tbs[$scale] ?? null;
             // Parent scale must have TB >= 60 to consider its facets
-            if ((int)$scale_tb >= 85) {
+            if ($scale_tb !== null && (int)$scale_tb >= 60) {
                 $facs = $scale_facets[$scale] ?? [];
                 // Ties resolved by small addition based on order: 1st scale gets +0.009 to +0.007, 2nd gets +0.006 to +0.004, etc.
                 $base_tie_breaker = 0.009 - ($idx * 0.003);
                 for ($j = 0; $j < 3; $j++) {
                     $facet = $facs[$j];
-                    $pc = $percentiles[$facet] ?? 0;
                     $tb = $facets_tb[$facet] ?? 0;
-                    if ($pc >= 75) {
+                    if ($tb >= 75) {
                         $tie_breaker = $base_tie_breaker - ($j * 0.001);
                         $candidate_facets[$facet] = $tb + $tie_breaker;
                     }
@@ -916,7 +987,7 @@ class ModelMcmiConfiguration
 
         arsort($candidate_facets);
         $sorted_facets = array_keys($candidate_facets);
-        $top4_facets = array_slice($sorted_facets, 0, 4);
+        $top4_facets = array_slice($sorted_facets, 0, 3);
 
         $intro = "Asimismo, mediante el análisis de las facetas de Grossman elevadas en las escalas de los patrones clínicos de la personalidad y de la patología grave de la personalidad, resulta posible identificar los dominios funcionales y estructurales más problemáticos o clínicamente significativos del evaluado(a), tales como la autoimagen, la expresión emocional o el comportamiento interpersonal. Un análisis detenido de dichas puntuaciones indica que las siguientes características figuran entre los rasgos más prominentes de su personalidad. ";
 
@@ -936,20 +1007,17 @@ class ModelMcmiConfiguration
         return $intro . trim($body) . " " . $ending;
     }
 
-    private function getSyndromesReport($final_tbs, $percentiles)
+    private function getSyndromesReport($final_tbs, $percentiles, $raw_scores = [], $unscorable_scales = [])
     {
-        $syndromes = [
-            'A' => $final_tbs['A'] + $percentiles['A'] / 1000 + $final_tbs['A'] / 1000000,
-            'H' => $final_tbs['H'] + $percentiles['H'] / 1000 + $final_tbs['H'] / 1000000,
-            'N' => $final_tbs['N'] + $percentiles['N'] / 1000 + $final_tbs['N'] / 1000000,
-            'D' => $final_tbs['D'] + $percentiles['D'] / 1000 + $final_tbs['D'] / 1000000,
-            'B' => $final_tbs['B'] + $percentiles['B'] / 1000 + $final_tbs['B'] / 1000000,
-            'T' => $final_tbs['T'] + $percentiles['T'] / 1000 + $final_tbs['T'] / 1000000,
-            'R' => $final_tbs['R'] + $percentiles['R'] / 1000 + $final_tbs['R'] / 1000000,
-            'SS' => $final_tbs['SS'] + $percentiles['SS'] / 1000 + $final_tbs['SS'] / 1000000,
-            'CC' => $final_tbs['CC'] + $percentiles['CC'] / 1000 + $final_tbs['CC'] / 1000000,
-            'PP' => $final_tbs['PP'] + $percentiles['PP'] / 1000 + $final_tbs['PP'] / 1000000
-        ];
+        $syndromes = [];
+        foreach (['A', 'H', 'N', 'D', 'B', 'T', 'R', 'SS', 'CC', 'PP'] as $code) {
+            if (!isset($unscorable_scales[$code]) && ($final_tbs[$code] ?? null) !== null) {
+                $syndromes[$code] = $final_tbs[$code] + (($percentiles[$code] ?? 0) / 1000) + (($raw_scores[$code] ?? 0) / 1000000);
+            }
+        }
+        if (!$syndromes) {
+            return 'No hay escalas de síndromes puntuables para interpretar.';
+        }
         arsort($syndromes);
         $sorted_codes = array_keys($syndromes);
 
@@ -961,7 +1029,7 @@ class ModelMcmiConfiguration
 
         $severe_found = [];
         foreach ($top3_codes as $code) {
-            if (in_array($code, $severe_syndromes)) {
+            if (in_array($code, $severe_syndromes) && ($final_tbs[$code] ?? 0) >= 85) {
                 $severe_found[] = $code;
             }
         }
@@ -1024,8 +1092,8 @@ class ModelMcmiConfiguration
         }
 
         // AR235 (Double Depression)
-        $has_cc = ($final_tbs['CC'] >= 75);
-        $has_d = ($final_tbs['D'] >= 75);
+        $has_cc = (($final_tbs['CC'] ?? 0) >= 75);
+        $has_d = (($final_tbs['D'] ?? 0) >= 75);
         if ($has_cc && $has_d) {
             $text .= "La coelevación simultánea de las escalas Depresión mayor y Depresión persistente configura el cuadro clínicamente reconocido como doble depresión, situación cualitativa y cuantitativamente distinta a la presencia aislada de cualquiera de los dos síndromes y que conlleva vulnerabilidades específicas, en particular la tendencia a evitar o retrasar el tratamiento, en la medida en que el evaluado(a) puede llegar a aceptar el empeoramiento sintomático como inevitable. ";
         }
@@ -1034,5 +1102,29 @@ class ModelMcmiConfiguration
         $text .= "Estos síndromes reflejan y acentúan, por consiguiente, varios de los aspectos más persistentes y arraigados del patrón personológico básico del evaluado(a), de modo que su evolución dependerá tanto del manejo terapéutico inmediato de los síntomas como del abordaje de la configuración personológica subyacente.";
 
         return trim($text);
+    }
+    public function getAnswersValuesFormat($answers)
+    {
+        $responsesByItem = [];
+        foreach ($answers as $answer) {
+            $itemOrder = (int) ($answer['item_order'] ?? 0);
+            if ($itemOrder < 1) {
+                continue;
+            }
+
+            $response = $answer['response'] ?? null;
+            $formattedResponse = '';
+            if ($response !== null && $response !== '') {
+                $responseValue = (int) $response;
+                $formattedResponse = in_array($responseValue, [0, 1], true)
+                    ? (string) ($responseValue + 1)
+                    : (string) $response;
+            }
+
+            $responsesByItem[$itemOrder] = $itemOrder . ':' . $formattedResponse;
+        }
+
+        ksort($responsesByItem, SORT_NUMERIC);
+        return array_values($responsesByItem);
     }
 }

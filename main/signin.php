@@ -12,6 +12,7 @@ if (isset($_POST['user']) && isset($_POST['password'])) {
     //echo json_encode($user);
     //exit;
     if ($user != null) {
+        $userModel->updateLastConnection($user['id']);
         $_SESSION['REST_id_user']   = $user['id'];
         $_SESSION['REST_type_user'] = $user['type_user'];
         $_SESSION['REST_name_user'] = $user['full_name'];
