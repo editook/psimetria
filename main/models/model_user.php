@@ -57,6 +57,19 @@ class User_Model
             return null;
     }
 
+    public function updateLastConnection($idUser)
+    {
+        $idUser = (int) $idUser;
+        if ($idUser <= 0) {
+            return false;
+        }
+
+        $con = new Connection();
+        return $con->execute_query(
+            "UPDATE users SET last_connection = CURRENT_TIMESTAMP WHERE id = $idUser"
+        );
+    }
+
     private function _equalPasswords($userInputPassword, $userStoredPassword, $salt)
     {
         if (strcmp($userStoredPassword, $this->_getEncryptPassword($userInputPassword, $salt)) == 0)
@@ -204,6 +217,31 @@ class User_Model
 
         return $con->execute_query($query);
 
+    }
+
+    public function updateProfile(int $idUser, string $nameUser, ?string $email): bool
+    {
+        $idUser = (int) $idUser;
+        if ($idUser <= 0) {
+            return false;
+        }
+
+        $con = new Connection();
+        $nameUser = $con->getRealEscapeString($nameUser);
+        $emailSql = $email === null || trim($email) === ''
+            ? 'NULL'
+            : "'" . $con->getRealEscapeString($email) . "'";
+
+        $existing = $con->execute_query(
+            "SELECT id FROM users WHERE name_user = '$nameUser' AND id <> $idUser LIMIT 1"
+        );
+        if (!$existing || mysqli_num_rows($existing) > 0) {
+            return false;
+        }
+
+        return (bool) $con->execute_query(
+            "UPDATE users SET name_user = '$nameUser', email_user = $emailSql WHERE id = $idUser"
+        );
     }
 
     public function delete($id)
