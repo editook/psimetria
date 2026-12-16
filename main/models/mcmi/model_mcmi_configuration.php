@@ -736,7 +736,9 @@ class ModelMcmiConfiguration
             'S' => $final_tbs['S'] ?? null,
             'C' => $final_tbs['C'] ?? null,
             'P' => $final_tbs['P'] ?? null
-        ], static function ($tb) { return $tb !== null; });
+        ], static function ($tb) {
+            return $tb !== null;
+        });
         arsort($severe_scales);
         $aq211 = array_keys($severe_scales)[0] ?? '';
         $aq212 = $severe_scales[$aq211] ?? 0;
@@ -1100,5 +1102,29 @@ class ModelMcmiConfiguration
         $text .= "Estos síndromes reflejan y acentúan, por consiguiente, varios de los aspectos más persistentes y arraigados del patrón personológico básico del evaluado(a), de modo que su evolución dependerá tanto del manejo terapéutico inmediato de los síntomas como del abordaje de la configuración personológica subyacente.";
 
         return trim($text);
+    }
+    public function getAnswersValuesFormat($answers)
+    {
+        $responsesByItem = [];
+        foreach ($answers as $answer) {
+            $itemOrder = (int) ($answer['item_order'] ?? 0);
+            if ($itemOrder < 1) {
+                continue;
+            }
+
+            $response = $answer['response'] ?? null;
+            $formattedResponse = '';
+            if ($response !== null && $response !== '') {
+                $responseValue = (int) $response;
+                $formattedResponse = in_array($responseValue, [0, 1], true)
+                    ? (string) ($responseValue + 1)
+                    : (string) $response;
+            }
+
+            $responsesByItem[$itemOrder] = $itemOrder . ':' . $formattedResponse;
+        }
+
+        ksort($responsesByItem, SORT_NUMERIC);
+        return array_values($responsesByItem);
     }
 }

@@ -1241,6 +1241,8 @@ TEXT;
     $transtorno_sintoma_informe_1 = 'Estilo de personalidad límite';
     $transtorno_sintoma_informe_2 = '';
 }
+$formatValuesResponse = $mcmiConfig->getAnswersValuesFormat($answers);
+$formatValuesResponseGroups = array_chunk($formatValuesResponse, 20);
 
 ?>
 
@@ -1306,6 +1308,44 @@ TEXT;
 
         .main-content {
             background: white;
+        }
+
+        .mcmi-answer-pair {
+            box-sizing: border-box;
+            width: 100%;
+            padding-bottom: 5px;
+            padding-top: 5px;
+            background: #fff;
+            color: #111111;
+            font-family: Arial, sans-serif;
+        }
+
+        .mcmi-answer-pair-rows {
+            display: grid;
+
+            grid-template-rows: repeat(2, auto);
+            row-gap: 3px;
+        }
+
+        .mcmi-answer-row {
+            display: grid;
+            grid-template-columns: repeat(10, minmax(0, 1fr));
+            column-gap: 4px;
+            min-height: 14px;
+            padding-bottom: 5px;
+            align-items: center;
+        }
+
+        .mcmi-answer-cell {
+            display: block;
+            overflow: hidden;
+            color: #111111;
+            font-size: 12px;
+            white-space: nowrap;
+        }
+
+        .mcmi-answer-value {
+            color: #111111;
         }
     </style>
 </head>
@@ -1962,6 +2002,27 @@ TEXT;
                             <p class="text-sm text-black leading-relaxed mb-6" id="jsonvalue33">
                                 Copyright @ 2020 DICANDRIEN, Inc. All rights reserved.
                             </p>
+                            <h1 class="text-left font-bold text-lg text-black uppercase tracking-wide mb-3" id="jsonvalue34">Trastornos de la personalidad</h1>
+                            <?php foreach ($formatValuesResponseGroups as $groupIndex => $responseGroup) {
+                                $responseRows = array_chunk($responseGroup, 10);
+                                $contentId = 'contenido' . (35 + $groupIndex);
+                            ?>
+                                <div id="<?= $contentId ?>" class="mcmi-answer-pair">
+                                    <div class="mcmi-answer-pair-rows">
+                                        <?php foreach ($responseRows as $responseRow) { ?>
+                                            <div class="mcmi-answer-row ">
+                                                <?php foreach ($responseRow as $formattedResponse) {
+                                                    [$itemNumber, $responseValue] = array_pad(explode(':', $formattedResponse, 2), 2, '');
+                                                ?>
+                                                    <span class="mcmi-answer-cell fix-margin-t">
+                                                        <span><?= htmlspecialchars($itemNumber) ?>:</span><span class="mcmi-answer-value"><?= htmlspecialchars($responseValue) ?></span>
+                                                    </span>
+                                                <?php } ?>
+                                            </div>
+                                        <?php } ?>
+                                    </div>
+                                </div>
+                            <?php } ?>
 
                         </div>
 
@@ -2383,12 +2444,28 @@ TEXT;
             type: 5,
             text: ''
         });
+        jsonpdf.push({
+            type: 7,
+            text: getvalue('jsonvalue34')
+        });
+        <?php foreach ($formatValuesResponseGroups as $groupIndex => $_responseGroup) { ?>
+            jsonpdf.push({
+                type: 12,
+                image: "contenido<?= 35 + $groupIndex ?>",
+                size: 15
+            });
+
+        <?php } ?>
 
         function descargarDeforePDF() {
 
             document.querySelectorAll(".fix-margin").forEach(element => {
                 element.style.setProperty("bottom", "5px", "important");
                 element.style.setProperty("position", "relative", "important");
+            });
+
+            document.querySelectorAll(".fix-margin-t").forEach(element => {
+                element.style.setProperty("padding-bottom", "5px", "important");
             });
 
             descargarPDF();
